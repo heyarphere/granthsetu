@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-serif: "Fraunces", "Noto Sans Devanagari", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-surface-elevated: var(--bg-elevated);
+  --color-ink: var(--text-primary);
+  --color-ink-muted: var(--text-muted);
+  --color-hairline: var(--border-hairline);
+  --color-lapis: var(--accent-lapis);
+  --color-lapis-hover: var(--accent-lapis-hover);
+  --color-bronze: var(--accent-bronze);
+}
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #F7F4EE;
+  --bg-surface: #EFECE5;
+  --bg-elevated: #FCFBF8;
+  --text-primary: #1C1917;
+  --text-muted: #5C564E;
+  --border-hairline: #DDD6C9;
+  --accent-lapis: #1E3A8A;
+  --accent-lapis-hover: #172B6B;
+  --accent-bronze: #8A5216;
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #0E0D0B;
+  --bg-surface: #161411;
+  --bg-elevated: #1D1A16;
+  --text-primary: #F2EEE7;
+  --text-muted: #A9A196;
+  --border-hairline: #2B2721;
+  --accent-lapis: #93B4FF;
+  --accent-lapis-hover: #B4CBFF;
+  --accent-bronze: #E5B46A;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    min-height: 100vh;
+    overflow-x: hidden;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-lapis);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.editorial-rule {
+  height: 1px;
+  background-color: var(--border-hairline);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}

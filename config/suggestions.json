@@ -1,0 +1,41 @@
+{
+  "version": "1.0.0",
+  "description": "Single source of truth for the Home page \"Try:\" search suggestion chips. Add, remove, or reorder items here without editing code.",
+  "fields": {
+    "label": "Text shown inside the chip",
+    "query": "Exact search query sent when the chip is clicked",
+    "isAdult": "Optional: true for 18+ books (styles chip subtly and keeps 18+ notice clear)"
+  },
+  "suggestions": [
+    {
+      "label": "Atomic Habits",
+      "query": "Atomic Habits"
+    },
+    {
+      "label": "The Psychology of Money",
+      "query": "The Psychology of Money"
+    },
+    {
+      "label": "Deep Work",
+      "query": "Deep Work"
+    },
+    {
+      "label": "Thinking, Fast and Slow",
+      "query": "Thinking, Fast and Slow"
+    },
+    {
+      "label": "Can't Hurt Me",
+      "query": "Can't Hurt Me"
+    },
+    {
+      "label": "Haunting Adeline (18+)",
+      "query": "Haunting Adeline",
+      "isAdult": true
+    },
+    {
+      "label": "Lights Out (18+)",
+      "query": "Lights Out",
+      "isAdult": true
+    }
+  ]
+}

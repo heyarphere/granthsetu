@@ -1,0 +1,148 @@
+import type { ReactNode } from 'react';
+import { Moon, Sun } from 'lucide-react';
+
+export type RoutePath =
+  | { page: 'home' }
+  | { page: 'results'; query: string }
+  | { page: 'book'; id: string }
+  | { page: 'sources' }
+  | { page: 'about' }
+  | { page: 'privacy' }
+  | { page: 'notfound' };
+
+interface LayoutProps {
+  route: RoutePath;
+  isDark: boolean;
+  onToggleTheme: () => void;
+  onNavigate: (hash: string) => void;
+  children: ReactNode;
+}
+
+export function Layout({ route, isDark, onToggleTheme, onNavigate, children }: LayoutProps) {
+  const navItems = [
+    { label: 'Search', hash: '#/', active: route.page === 'home' || route.page === 'results' || route.page === 'book' },
+    { label: 'Sources', hash: '#/sources', active: route.page === 'sources' },
+    { label: 'About', hash: '#/about', active: route.page === 'about' },
+    { label: 'Privacy', hash: '#/privacy', active: route.page === 'privacy' },
+  ];
+
+  return (
+    <div className="min-h-screen flex flex-col bg-canvas text-ink">
+      <header className="sticky top-0 z-30 border-b border-hairline bg-canvas/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 lg:px-8">
+          {/* Zone 1: Single-line brand wordmark */}
+          <a
+            href="#/"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('#/');
+            }}
+            className="font-serif text-xl sm:text-2xl font-semibold tracking-tight text-ink whitespace-nowrap shrink-0"
+          >
+            GranthSetu
+          </a>
+
+          {/* Zone 2: Clean single-line text nav links */}
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-6 text-sm font-medium">
+            {navItems.map((item) => (
+              <a
+                key={item.hash}
+                href={item.hash}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate(item.hash);
+                }}
+                className={`whitespace-nowrap shrink-0 py-1 transition-colors border-b ${
+                  item.active
+                    ? 'border-lapis text-ink'
+                    : 'border-transparent text-ink-muted hover:text-ink'
+                }`}
+              >
+                {item.label}
+              </a>
+            ))}
+          </nav>
+
+          {/* Zone 3: Single primary action (theme toggle) */}
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="inline-flex items-center gap-2 rounded-md border border-hairline bg-surface-elevated px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-surface whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            <span>{isDark ? 'Light' : 'Dark'}</span>
+          </button>
+        </div>
+
+        {/* Compact mobile navigation row */}
+        <nav
+          aria-label="Mobile navigation"
+          className="flex md:hidden items-center justify-around border-t border-hairline px-2 py-2 text-xs font-medium"
+        >
+          {navItems.map((item) => (
+            <a
+              key={item.hash}
+              href={item.hash}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate(item.hash);
+              }}
+              className={`whitespace-nowrap shrink-0 px-2.5 py-1 transition-colors ${
+                item.active ? 'text-lapis font-semibold' : 'text-ink-muted'
+              }`}
+            >
+              {item.label}
+            </a>
+          ))}
+        </nav>
+      </header>
+
+      <main className="flex-1">{children}</main>
+
+      <footer className="mt-20 border-t border-hairline bg-surface/50">
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 text-xs text-ink-muted">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-serif text-sm font-semibold text-ink">GranthSetu</span>
+            <span aria-hidden="true">·</span>
+            <span>Open-source book link bridge (MIT)</span>
+            <span aria-hidden="true">·</span>
+            <span>No selling, payments, or file hosting</span>
+          </div>
+          <div className="flex items-center gap-5">
+            <a
+              href="#/sources"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('#/sources');
+              }}
+              className="hover:text-ink transition-colors whitespace-nowrap"
+            >
+              Sources
+            </a>
+            <a
+              href="#/about"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('#/about');
+              }}
+              className="hover:text-ink transition-colors whitespace-nowrap"
+            >
+              About
+            </a>
+            <a
+              href="#/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('#/privacy');
+              }}
+              className="hover:text-ink transition-colors whitespace-nowrap"
+            >
+              Privacy
+            </a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

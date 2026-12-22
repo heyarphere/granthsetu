@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: granthsetu-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: CORS_ORIGINS
+        value: https://granthsetu.pages.dev
+      - key: UPSTREAM_TIMEOUT_SECONDS
+        value: "6.5"
+      - key: GOOGLE_BOOKS_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

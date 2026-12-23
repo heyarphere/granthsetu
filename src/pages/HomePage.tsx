@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Bookshelf3D } from '../components/Bookshelf3D.tsx';
 import { MobileBookshelf } from '../components/MobileBookshelf.tsx';
+import { QuickReadPicker } from '../components/QuickReadPicker.tsx';
 import { SearchBar } from '../components/SearchBar.tsx';
 import { getSourcesApi } from '../lib/api.ts';
 import type { SourceDefinition } from '../lib/types.ts';
@@ -13,6 +14,7 @@ interface HomePageProps {
   onToggleSmartSearch: (enabled: boolean) => void;
   onSearch: (query: string) => void;
   onNavigate: (hash: string) => void;
+  onReadPdf: (slug: string, startPage?: number) => void;
 }
 
 interface SearchSuggestion {
@@ -29,6 +31,7 @@ export function HomePage({
   onToggleSmartSearch,
   onSearch,
   onNavigate,
+  onReadPdf,
 }: HomePageProps) {
   const [sources, setSources] = useState<SourceDefinition[]>([]);
   const [isMobile, setIsMobile] = useState<boolean>(() =>
@@ -131,6 +134,11 @@ export function HomePage({
           </div>
         </div>
       </section>
+
+      {/* Short Legal Reads (5 / 15 / 30 min estimates) */}
+      <div className="mt-16 sm:mt-20">
+        <QuickReadPicker compact onReadAtPage={(slug, page) => onReadPdf(slug, page)} />
+      </div>
 
       {/* Live Source Directory Preview (from config/sources.json) */}
       <section className="mt-16 sm:mt-20 border-t border-hairline pt-10">

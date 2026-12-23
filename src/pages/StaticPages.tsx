@@ -105,9 +105,23 @@ export function PrivacyPage() {
         </section>
 
         <section className="border-t border-hairline pt-6">
-          <h2 className="font-serif text-xl font-semibold text-ink">Local preferences</h2>
+          <h2 className="font-serif text-xl font-semibold text-ink">Local preferences &amp; offline reading</h2>
           <p className="mt-2 text-sm">
-            Your light/dark theme choice and optional smart search toggle are stored only in your browser&apos;s <code className="font-mono text-xs text-ink">localStorage</code> and never tied to an account.
+            Your light/dark theme choice, optional smart search toggle, My Shelf lists (Want to read, Reading, Finished, and custom lists), Reading Path step checkmarks and custom paths, and PDF reader data (last-read page, reading progress, bookmarks, private highlights, and reading mode) are stored only in your browser&apos;s <code className="font-mono text-xs text-ink">localStorage</code> and never tied to an account. Shared reading path links encode the path directly inside the link itself without saving anything on a server. Verified public-domain PDFs that you explicitly choose to save offline are stored only inside your browser&apos;s Cache API and can be removed at any time from the Free Library, Book details, My Shelf, or the PDF reader.
+          </p>
+        </section>
+
+        <section className="border-t border-hairline pt-6">
+          <h2 className="font-serif text-xl font-semibold text-ink">Optional word meanings &amp; live translation</h2>
+          <p className="mt-2 text-sm">
+            When you tap or submit a word in the PDF reader&apos;s dictionary popup, only that word and a short surrounding snippet are sent to our server to fetch its meaning in your chosen language (70 languages supported), without storing lookups under an account. Live Translation only turns on your microphone when you press <strong className="text-ink">Start translating</strong>; audio streams through the server strictly while the session is active, and GranthSetu does not record or store your audio or transcripts.
+          </p>
+        </section>
+
+        <section className="border-t border-hairline pt-6">
+          <h2 className="font-serif text-xl font-semibold text-ink">Optional accounts (Supabase Auth)</h2>
+          <p className="mt-2 text-sm">
+            Searching, reading free PDFs, saving offline books, My Shelf, private highlights, and Reading Paths all work without an account. If you choose to create an account or sign in (including email verification, password reset, or Google sign-in), credentials go directly to Supabase Auth — GranthSetu never stores or logs your password.
           </p>
         </section>
       </div>

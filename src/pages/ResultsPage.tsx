@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { AlertCircle, ArrowRight, ExternalLink, RotateCcw, Sparkles } from 'lucide-react';
+import { AlertCircle, ArrowRight, BookOpen, Download, ExternalLink, RotateCcw, Sparkles } from 'lucide-react';
 import { BookCover } from '../components/BookCover.tsx';
+import { SaveToShelfButton } from '../components/SaveToShelfButton.tsx';
 import { SearchBar } from '../components/SearchBar.tsx';
 import { searchBooksApi } from '../lib/api.ts';
+import { bookRecordToShelfSnapshot } from '../lib/myShelf.ts';
+import { findPdfBookMatch } from '../lib/pdfLibrary.ts';
 import type { BookRecord, ProviderStatus } from '../lib/types.ts';
 
 interface ResultsPageProps {
@@ -12,6 +15,7 @@ interface ResultsPageProps {
   onToggleSmartSearch: (enabled: boolean) => void;
   onSearch: (query: string) => void;
   onSelectBook: (id: string) => void;
+  onReadPdf: (slug: string) => void;
 }
 
 const LANGUAGE_FILTERS = [
@@ -28,6 +32,7 @@ export function ResultsPage({
   onToggleSmartSearch,
   onSearch,
   onSelectBook,
+  onReadPdf,
 }: ResultsPageProps) {
   const [results, setResults] = useState<BookRecord[]>([]);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
@@ -39,25 +44,30 @@ export function ResultsPage({
   const [langFilter, setLangFilter] = useState('all');
   const [onlyFreeOrBorrow, setOnlyFreeOrBorrow] = useState(false);
 
+  const requestIdRef = useRef(0);
+
   const runSearch = async (q: string, useSmart: boolean) => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setError(null);
     setFallbackReason(null);
     setGutenbergFallbackUrl(null);
     try {
       const data = await searchBooksApi(q, '', useSmart);
+      if (reqId !== requestIdRef.current) return;
       setResults(data.results);
       setProviders(data.providers);
       setSearchMode(data.searchMode ?? 'standard');
       setFallbackReason(data.fallbackReason ?? null);
       setGutenbergFallbackUrl(data.gutenbergFallbackUrl ?? null);
     } catch (err) {
+      if (reqId !== requestIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to search books right now.');
       setResults([]);
       setProviders([]);
       setSearchMode('standard');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) setLoading(false);
     }
   };
 
@@ -255,82 +265,117 @@ export function ResultsPage({
       {/* Merged deduplicated book rows */}
       {!loading && !error && filteredResults.length > 0 && (
         <ul className="mt-4 divide-y divide-hairline">
-          {filteredResults.map((book, idx) => (
-            <motion.li
-              key={book.id}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, delay: Math.min(idx * 0.03, 0.25) }}
-            >
-              <button
-                type="button"
-                onClick={() => onSelectBook(book.id)}
-                className="group flex w-full gap-5 py-6 text-left transition-colors hover:bg-surface/40 px-2 -mx-2 rounded-lg cursor-pointer"
+          {filteredResults.map((book, idx) => {
+            const pdfMatch = book.pdfSlug ? findPdfBookMatch({ id: `pdf_${book.pdfSlug}`, title: book.title, authors: book.authors }) : findPdfBookMatch(book);
+            return (
+              <motion.li
+                key={book.id}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, delay: Math.min(idx * 0.03, 0.25) }}
+                className="py-6"
               >
-                <BookCover title={book.title} coverUrl={book.coverUrl} size="sm" />
+                <button
+                  type="button"
+                  onClick={() => onSelectBook(book.id)}
+                  className="group flex w-full gap-5 text-left transition-colors hover:bg-surface/40 px-2 -mx-2 rounded-lg cursor-pointer"
+                >
+                  <BookCover title={book.title} coverUrl={book.coverUrl} size="sm" />
 
-                <div className="flex flex-1 flex-col justify-between min-w-0">
-                  <div>
-                    <div className="flex items-start justify-between gap-4">
-                      <h2 className="font-serif text-xl font-semibold text-ink group-hover:text-lapis transition-colors leading-snug">
-                        {book.title}
-                      </h2>
-                      <ArrowRight
-                        className="h-4 w-4 shrink-0 text-ink-muted opacity-0 transition-all group-hover:opacity-100 group-hover:translate-x-0.5 mt-1"
-                        aria-hidden="true"
-                      />
+                  <div className="flex flex-1 flex-col justify-between min-w-0">
+                    <div>
+                      <div className="flex items-start justify-between gap-4">
+                        <h2 className="font-serif text-xl font-semibold text-ink group-hover:text-lapis transition-colors leading-snug">
+                          {book.title}
+                        </h2>
+                        <ArrowRight
+                          className="h-4 w-4 shrink-0 text-ink-muted opacity-0 transition-all group-hover:opacity-100 group-hover:translate-x-0.5 mt-1"
+                          aria-hidden="true"
+                        />
+                      </div>
+
+                      <p className="mt-1 text-sm text-ink-muted">
+                        {book.authors.join(', ')}
+                      </p>
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted tabular-nums">
+                        {book.firstPublishYear && <span>{book.firstPublishYear}</span>}
+                        {book.firstPublishYear && book.languages.length > 0 && (
+                          <span aria-hidden="true">·</span>
+                        )}
+                        {book.languages.length > 0 && (
+                          <span className="uppercase">{book.languages.slice(0, 3).join(', ')}</span>
+                        )}
+                        {book.isbn13 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono">ISBN {book.isbn13}</span>
+                          </>
+                        )}
+                      </div>
                     </div>
 
-                    <p className="mt-1 text-sm text-ink-muted">
-                      {book.authors.join(', ')}
-                    </p>
-
-                    <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted tabular-nums">
-                      {book.firstPublishYear && <span>{book.firstPublishYear}</span>}
-                      {book.firstPublishYear && book.languages.length > 0 && (
-                        <span aria-hidden="true">·</span>
-                      )}
-                      {book.languages.length > 0 && (
-                        <span className="uppercase">{book.languages.slice(0, 3).join(', ')}</span>
-                      )}
-                      {book.isbn13 && (
+                    <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                      <span className="text-ink-muted">
+                        {book.dataSources.join(' · ')}
+                      </span>
+                      {book.similarityScore !== undefined && (
                         <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono">ISBN {book.isbn13}</span>
+                          <span className="text-ink-muted" aria-hidden="true">·</span>
+                          <span className="font-medium text-lapis tabular-nums">
+                            {Math.round(book.similarityScore * 100)}% meaning match
+                          </span>
                         </>
                       )}
+                      {pdfMatch ? (
+                        <>
+                          <span className="text-ink-muted" aria-hidden="true">·</span>
+                          <span className="font-medium text-lapis">Verified legal PDF</span>
+                        </>
+                      ) : book.hasVerifiedFreeCopy ? (
+                        <>
+                          <span className="text-ink-muted" aria-hidden="true">·</span>
+                          <span className="font-medium text-bronze">Public-domain copy listed</span>
+                        </>
+                      ) : book.hasBorrowableCopy ? (
+                        <>
+                          <span className="text-ink-muted" aria-hidden="true">·</span>
+                          <span className="font-medium text-lapis">Borrow record listed</span>
+                        </>
+                      ) : null}
                     </div>
                   </div>
+                </button>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-                    <span className="text-ink-muted">
-                      {book.dataSources.join(' · ')}
-                    </span>
-                    {book.similarityScore !== undefined && (
-                      <>
-                        <span className="text-ink-muted" aria-hidden="true">·</span>
-                        <span className="font-medium text-lapis tabular-nums">
-                          {Math.round(book.similarityScore * 100)}% meaning match
-                        </span>
-                      </>
-                    )}
-                    {book.hasVerifiedFreeCopy && (
-                      <>
-                        <span className="text-ink-muted" aria-hidden="true">·</span>
-                        <span className="font-medium text-bronze">Public-domain copy listed</span>
-                      </>
-                    )}
-                    {!book.hasVerifiedFreeCopy && book.hasBorrowableCopy && (
-                      <>
-                        <span className="text-ink-muted" aria-hidden="true">·</span>
-                        <span className="font-medium text-lapis">Borrow record listed</span>
-                      </>
-                    )}
-                  </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2.5 pl-[calc(5rem+1.25rem)] sm:pl-[calc(6rem+1.25rem)]">
+                  {pdfMatch && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onReadPdf(pdfMatch.slug)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md bg-lapis px-3.5 py-1.5 text-xs font-medium text-white dark:text-[#0E0D0B] hover:bg-lapis-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                        <span>Read PDF</span>
+                      </button>
+                      <a
+                        href={pdfMatch.pdfUrl}
+                        download={pdfMatch.fileName}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md border border-hairline bg-surface-elevated px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Download PDF ({pdfMatch.fileSizeLabel})</span>
+                      </a>
+                    </>
+                  )}
+                  <SaveToShelfButton
+                    book={bookRecordToShelfSnapshot(book, pdfMatch)}
+                    compact
+                  />
                 </div>
-              </button>
-            </motion.li>
-          ))}
+              </motion.li>
+            );
+          })}
         </ul>
       )}
     </div>

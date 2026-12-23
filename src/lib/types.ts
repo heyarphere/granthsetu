@@ -63,6 +63,42 @@ export interface BookRecord {
   hasBorrowableCopy: boolean;
   similarityScore?: number;
   matchType?: 'semantic' | 'keyword';
+  pdfSlug?: string;
+}
+
+export interface PdfBookRecord {
+  id: string;
+  slug: string;
+  title: string;
+  originalTitle?: string;
+  author: string;
+  authorDeathYear: number;
+  translator: string | null;
+  editor: string | null;
+  language: string;
+  languageCode: string;
+  firstPublishedYear: number;
+  edition: string;
+  description: string;
+  pdfUrl: string;
+  fileName: string;
+  fileSizeBytes: number;
+  fileSizeLabel: string;
+  pageCount: number;
+  sha256: string;
+  license: string;
+  licenseUrl: string;
+  sourceName: string;
+  sourceUrl: string;
+  rightsIndia: string;
+  rightsUS: string;
+  verifiedDate: string;
+  epubUrl?: string;
+  epubSourceName?: string;
+  spineColor: string;
+  accentColor: string;
+  matchTitles: string[];
+  matchAuthors: string[];
 }
 
 export interface ResolvedSourceLink {

@@ -15,13 +15,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run test:sources
-      - run: npm run build
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: node --experimental-strip-types tests/sources.test.ts
+      - run: bun run build
 
   backend:
-    name: FastAPI unit tests
+    name: FastAPI unit tests (optional alternative)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,4 +30,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r backend/requirements.txt
-      - run: pytest backend/tests
+      - run: PYTHONPATH=backend pytest backend/tests

@@ -1,10 +1,19 @@
 import type { ReactNode } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Moon, Sun, User } from 'lucide-react';
 
 export type RoutePath =
   | { page: 'home' }
   | { page: 'results'; query: string }
   | { page: 'book'; id: string }
+  | { page: 'library' }
+  | { page: 'paths'; goal?: string; share?: string; done?: string }
+  | { page: 'shelf' }
+  | { page: 'translate' }
+  | { page: 'signin' }
+  | { page: 'signup' }
+  | { page: 'reset' }
+  | { page: 'account' }
+  | { page: 'read'; slug: string; startPage?: number }
   | { page: 'sources' }
   | { page: 'about' }
   | { page: 'privacy' }
@@ -13,17 +22,28 @@ export type RoutePath =
 interface LayoutProps {
   route: RoutePath;
   isDark: boolean;
+  accountLabel?: string;
   onToggleTheme: () => void;
   onNavigate: (hash: string) => void;
   children: ReactNode;
 }
 
-export function Layout({ route, isDark, onToggleTheme, onNavigate, children }: LayoutProps) {
+export function Layout({
+  route,
+  isDark,
+  accountLabel,
+  onToggleTheme,
+  onNavigate,
+  children,
+}: LayoutProps) {
   const navItems = [
     { label: 'Search', hash: '#/', active: route.page === 'home' || route.page === 'results' || route.page === 'book' },
+    { label: 'Library', hash: '#/library', active: route.page === 'library' || route.page === 'read' },
+    { label: 'Paths', hash: '#/paths', active: route.page === 'paths' },
+    { label: 'My Shelf', hash: '#/shelf', active: route.page === 'shelf' },
+    { label: 'Translate', hash: '#/translate', active: route.page === 'translate' },
     { label: 'Sources', hash: '#/sources', active: route.page === 'sources' },
     { label: 'About', hash: '#/about', active: route.page === 'about' },
-    { label: 'Privacy', hash: '#/privacy', active: route.page === 'privacy' },
   ];
 
   return (
@@ -63,22 +83,43 @@ export function Layout({ route, isDark, onToggleTheme, onNavigate, children }: L
             ))}
           </nav>
 
-          {/* Zone 3: Single primary action (theme toggle) */}
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="inline-flex items-center gap-2 rounded-md border border-hairline bg-surface-elevated px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-surface whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            <span>{isDark ? 'Light' : 'Dark'}</span>
-          </button>
+          {/* Zone 3: Account action + theme toggle */}
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={accountLabel ? '#/account' : '#/signin'}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate(accountLabel ? '#/account' : '#/signin');
+              }}
+              aria-label={accountLabel ? `Account (${accountLabel})` : 'Sign in'}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-md border px-2.5 sm:px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                route.page === 'signin' || route.page === 'signup' || route.page === 'account' || route.page === 'reset'
+                  ? 'border-lapis bg-lapis/10 text-lapis'
+                  : 'border-hairline bg-surface-elevated text-ink hover:bg-surface'
+              }`}
+            >
+              <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline max-w-[96px] truncate">
+                {accountLabel || 'Sign in'}
+              </span>
+            </a>
+
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-hairline bg-surface-elevated px-2.5 sm:px-3 text-xs font-medium text-ink transition-colors hover:bg-surface whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{isDark ? 'Light' : 'Dark'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Compact mobile navigation row */}
         <nav
           aria-label="Mobile navigation"
-          className="flex md:hidden items-center justify-around border-t border-hairline px-2 py-2 text-xs font-medium"
+          className="no-scrollbar flex md:hidden items-center justify-start sm:justify-around gap-1 overflow-x-auto border-t border-hairline px-2 py-2 text-xs font-medium"
         >
           {navItems.map((item) => (
             <a
@@ -107,7 +148,7 @@ export function Layout({ route, isDark, onToggleTheme, onNavigate, children }: L
             <span aria-hidden="true">·</span>
             <span>Open-source book link bridge (MIT)</span>
             <span aria-hidden="true">·</span>
-            <span>No selling, payments, or file hosting</span>
+            <span>No selling, payments, or pirated files</span>
           </div>
           <div className="flex items-center gap-5">
             <a

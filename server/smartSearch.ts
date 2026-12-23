@@ -3,8 +3,9 @@ import type { BookRecord } from '../src/lib/types.ts';
 
 export const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL?.trim() || 'gemini-embedding-2';
 export const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 768);
-const SUPABASE_TIMEOUT_MS = Number(process.env.SUPABASE_TIMEOUT_MS || 5000);
+const SUPABASE_TIMEOUT_MS = Number(process.env.SUPABASE_TIMEOUT_MS || 8000);
 const SUPABASE_BACKOFF_MS = 5 * 60 * 1000;
+const SUPABASE_RETRY_DELAY_MS = 150;
 const MAX_BOOKS_TO_INDEX_PER_SEARCH = 6;
 const MAX_EMBEDDED_CACHE_SIZE = 1000;
 
@@ -87,9 +88,9 @@ function normalizeVector(values: number[] | undefined): number[] {
   return values;
 }
 
-function describeNetworkError(err: unknown): { code: string; message: string } {
+function describeNetworkError(err: unknown): { code: string; message: string; isTimeout: boolean; isCancelled: boolean } {
   if (!(err instanceof Error)) {
-    return { code: 'UNKNOWN', message: String(err) };
+    return { code: 'UNKNOWN', message: String(err), isTimeout: false, isCancelled: false };
   }
   const cause = (err as Error & { cause?: unknown }).cause as
     | (Error & { code?: string })
@@ -100,7 +101,28 @@ function describeNetworkError(err: unknown): { code: string; message: string } {
     err.name ||
     'ERROR';
   const detail = cause?.message || err.message || 'Unknown error';
-  return { code, message: detail.slice(0, 180) };
+  const isTimeout =
+    err.name === 'TimeoutError' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    code === 'ETIMEDOUT' ||
+    /timed?\s*out/i.test(detail);
+  const isCancelled =
+    err.name === 'AbortError' || /cancel+ed|aborted/i.test(detail);
+  return { code, message: detail.slice(0, 180), isTimeout, isCancelled };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function buildSupabaseHeaders(serviceRoleKey: string, extra?: Record<string, string>): Record<string, string> {
@@ -240,21 +262,47 @@ export async function semanticSearchSupabase(
 
   const queryEmbedding = await generateTextEmbedding(query);
 
-  let response: Response;
-  try {
-    response = await fetch(`${supa.url}/rest/v1/rpc/match_books`, {
-      method: 'POST',
-      headers: buildSupabaseHeaders(supa.serviceRoleKey),
-      body: JSON.stringify({
-        query_embedding: formatPgVector(queryEmbedding),
-        match_threshold: matchThreshold,
-        match_count: Math.min(Math.max(matchCount, 1), 30),
-      }),
-      signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
-    });
-  } catch (err) {
-    const d = describeNetworkError(err);
-    console.warn(`[smart-search] Supabase match_books network error (${d.code}): ${d.message}`);
+  const requestUrl = `${supa.url}/rest/v1/rpc/match_books`;
+  const requestInit: RequestInit = {
+    method: 'POST',
+    headers: buildSupabaseHeaders(supa.serviceRoleKey),
+    body: JSON.stringify({
+      query_embedding: formatPgVector(queryEmbedding),
+      match_threshold: matchThreshold,
+      match_count: Math.min(Math.max(matchCount, 1), 30),
+    }),
+  };
+
+  let response: Response | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      response = await fetchWithTimeout(requestUrl, requestInit, SUPABASE_TIMEOUT_MS);
+      lastError = null;
+      break;
+    } catch (err) {
+      lastError = err;
+      const d = describeNetworkError(err);
+      // Retry once on transient cancellation/socket drop (not on hard timeout)
+      if (attempt === 0 && !d.isTimeout) {
+        await new Promise((resolve) => setTimeout(resolve, SUPABASE_RETRY_DELAY_MS));
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (!response) {
+    const d = describeNetworkError(lastError);
+    const reason = d.isTimeout
+      ? 'timed out'
+      : d.isCancelled
+        ? 'request was cancelled by network or upstream'
+        : `${d.code}: ${d.message}`;
+    console.info(
+      `[smart-search] Supabase match_books unavailable (${reason}); pausing optional semantic search for 5 min and using regular search.`,
+    );
     supabaseBackoffUntil = Date.now() + SUPABASE_BACKOFF_MS;
     throw new Error('Smart search is unavailable right now. Showing regular book matches.');
   }
@@ -337,14 +385,17 @@ export function scheduleBookEmbeddingIndex(books: BookRecord[]): void {
           updated_at: new Date().toISOString(),
         };
 
-        const upsertRes = await fetch(`${supa.url}/rest/v1/books?on_conflict=id`, {
-          method: 'POST',
-          headers: buildSupabaseHeaders(supa.serviceRoleKey, {
-            Prefer: 'resolution=merge-duplicates,return=minimal',
-          }),
-          body: JSON.stringify(row),
-          signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
-        });
+        const upsertRes = await fetchWithTimeout(
+          `${supa.url}/rest/v1/books?on_conflict=id`,
+          {
+            method: 'POST',
+            headers: buildSupabaseHeaders(supa.serviceRoleKey, {
+              Prefer: 'resolution=merge-duplicates,return=minimal',
+            }),
+            body: JSON.stringify(row),
+          },
+          SUPABASE_TIMEOUT_MS,
+        );
 
         if (!upsertRes.ok) {
           indexedBookIds.delete(book.id);

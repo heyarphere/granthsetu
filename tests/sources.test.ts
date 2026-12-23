@@ -153,3 +153,68 @@ for (const file of clientFiles) {
 
 console.log('PASS: Verified Supabase pgvector migration and backend-only key hygiene.');
 
+// Validate config/pdf-books.json and every PDF file in public/books/
+const { createHash } = await import('node:crypto');
+const pdfCatalogPath = path.resolve(process.cwd(), 'config', 'pdf-books.json');
+const pdfCatalog = JSON.parse(fs.readFileSync(pdfCatalogPath, 'utf-8')) as {
+  books: Array<{
+    id: string;
+    slug: string;
+    title: string;
+    author: string;
+    authorDeathYear: number;
+    translator: string | null;
+    editor: string | null;
+    language: string;
+    firstPublishedYear: number;
+    edition: string;
+    pdfUrl: string;
+    fileName: string;
+    fileSizeBytes: number;
+    pageCount: number;
+    sha256: string;
+    license: string;
+    licenseUrl: string;
+    sourceName: string;
+    sourceUrl: string;
+    rightsIndia: string;
+    rightsUS: string;
+    verifiedDate: string;
+  }>;
+};
+
+assert.ok(pdfCatalog.books.length >= 5, 'Expected at least 5 verified legal PDF books');
+assert.ok(
+  pdfCatalog.books.some((b) => b.language === 'Hindi'),
+  'Expected at least 1 verified Hindi PDF book',
+);
+
+const booksDir = path.resolve(process.cwd(), 'public', 'books');
+const diskPdfs = new Set(fs.readdirSync(booksDir).filter((f) => f.toLowerCase().endsWith('.pdf')));
+const catalogFiles = new Set<string>();
+
+for (const entry of pdfCatalog.books) {
+  assert.ok(entry.slug && entry.title && entry.author && entry.edition, `Missing metadata for ${entry.id}`);
+  assert.ok(entry.authorDeathYear <= 1965, `India copyright check failed for ${entry.title}: d. ${entry.authorDeathYear}`);
+  assert.ok(entry.firstPublishedYear <= 1930, `US copyright check failed for ${entry.title}: pub. ${entry.firstPublishedYear}`);
+  assert.ok(isSafeHttpUrl(entry.sourceUrl), `Invalid sourceUrl for ${entry.title}`);
+  assert.ok(isSafeHttpUrl(entry.licenseUrl), `Invalid licenseUrl for ${entry.title}`);
+  assert.ok(entry.rightsIndia.trim() && entry.rightsUS.trim(), `Missing India/US rights note for ${entry.title}`);
+  assert.ok(entry.pdfUrl === `/books/${entry.fileName}`, `pdfUrl mismatch for ${entry.title}`);
+  assert.ok(!catalogFiles.has(entry.fileName), `Duplicate PDF fileName: ${entry.fileName}`);
+  catalogFiles.add(entry.fileName);
+
+  const filePath = path.join(booksDir, entry.fileName);
+  assert.ok(fs.existsSync(filePath), `Missing PDF file on disk: ${filePath}`);
+  const buf = fs.readFileSync(filePath);
+  assert.ok(buf.byteLength <= 25 * 1024 * 1024, `PDF exceeds 25 MB Cloudflare/GitHub web cap: ${entry.fileName}`);
+  assert.equal(buf.subarray(0, 5).toString('ascii'), '%PDF-', `Invalid PDF header: ${entry.fileName}`);
+  const actualSha = createHash('sha256').update(buf).digest('hex');
+  assert.equal(actualSha, entry.sha256, `SHA-256 mismatch for ${entry.fileName}`);
+}
+
+for (const diskFile of diskPdfs) {
+  assert.ok(catalogFiles.has(diskFile), `Unverified/unregistered PDF found in public/books/: ${diskFile}`);
+}
+
+console.log(`PASS: Verified ${pdfCatalog.books.length} legal PDFs (checksums, India+US rights, <=25MB).`);

@@ -1,40 +1,56 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { AlertCircle, ArrowLeft, ArrowUpRight, RotateCcw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowUpRight, BookOpen, Download, ExternalLink, RotateCcw } from 'lucide-react';
 import { BookCover } from '../components/BookCover.tsx';
+import { OfflineBookButton } from '../components/OfflineBookButton.tsx';
+import { SaveToShelfButton } from '../components/SaveToShelfButton.tsx';
 import { getBookDetailApi, recordClickApi } from '../lib/api.ts';
+import { bookRecordToShelfSnapshot } from '../lib/myShelf.ts';
+import { findPdfBookMatch } from '../lib/pdfLibrary.ts';
+import { warmPdfWorker } from '../lib/pdfWorkerWarm.ts';
+import { computeProgressPercent, useReaderProgress } from '../lib/readerProgress.ts';
 import type { BookRecord, ResolvedSourceLink, SourceCategory } from '../lib/types.ts';
 
 interface BookPageProps {
   bookId: string;
   onBack: () => void;
+  onReadPdf: (slug: string) => void;
 }
 
 const CATEGORY_ORDER: SourceCategory[] = ['Read free', 'Borrow', 'Buy', 'Info'];
 
-export function BookPage({ bookId, onBack }: BookPageProps) {
+export function BookPage({ bookId, onBack, onReadPdf }: BookPageProps) {
   const [book, setBook] = useState<BookRecord | null>(null);
   const [links, setLinks] = useState<ResolvedSourceLink[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadBook = async () => {
+  const loadBook = async (isCancelled?: () => boolean) => {
     setLoading(true);
     setError(null);
     try {
       const data = await getBookDetailApi(bookId);
+      if (isCancelled?.()) return;
       setBook(data.book);
       setLinks(data.links);
     } catch (err) {
+      if (isCancelled?.()) return;
       setError(err instanceof Error ? err.message : 'Unable to load book details.');
     } finally {
-      setLoading(false);
+      if (!isCancelled?.()) setLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadBook();
+    let cancelled = false;
+    void loadBook(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [bookId]);
+
+  const matchedPdf = useMemo(() => (book ? findPdfBookMatch(book) : undefined), [book]);
+  const pdfProgress = useReaderProgress(matchedPdf?.slug);
 
   const groupedLinks = useMemo(() => {
     const groups: Record<SourceCategory, ResolvedSourceLink[]> = {
@@ -149,6 +165,10 @@ export function BookPage({ bookId, onBack }: BookPageProps) {
           )}
           <p className="mt-3 text-base text-ink">{book.authors.join(', ')}</p>
 
+          <div className="mt-5">
+            <SaveToShelfButton book={bookRecordToShelfSnapshot(book, matchedPdf)} />
+          </div>
+
           {book.description && (
             <p className="mt-6 max-w-prose text-sm sm:text-base leading-relaxed text-ink-muted">
               {book.description}
@@ -176,6 +196,91 @@ export function BookPage({ bookId, onBack }: BookPageProps) {
               Subjects: {book.subjects.slice(0, 6).join(' · ')}
             </p>
           )}
+
+          {/* Strictly conditional legal PDF actions: only shown when a verified legal PDF exists */}
+          {matchedPdf && (
+            <div
+              data-testid="verified-pdf-panel"
+              className="mt-8 border-t border-hairline pt-6"
+            >
+              <p className="text-xs font-medium text-ink">
+                Verified public-domain PDF available ({matchedPdf.fileSizeLabel} · {matchedPdf.pageCount} pages)
+              </p>
+              <p className="mt-1 text-xs text-ink-muted leading-relaxed">
+                {matchedPdf.license} · {matchedPdf.sourceName}
+                {matchedPdf.translator ? ` · Translator: ${matchedPdf.translator}` : ''}
+                {matchedPdf.editor ? ` · Editor: ${matchedPdf.editor}` : ''}
+              </p>
+              {pdfProgress && (
+                <div className="mt-3 max-w-sm space-y-1.5">
+                  <p className="text-xs text-ink tabular-nums">
+                    Last read: page {pdfProgress.lastPage} of{' '}
+                    {pdfProgress.totalPages || matchedPdf.pageCount} (
+                    {computeProgressPercent(
+                      pdfProgress.lastPage,
+                      pdfProgress.totalPages || matchedPdf.pageCount,
+                    )}
+                    %)
+                    {pdfProgress.highlights.length > 0
+                      ? ` · ${pdfProgress.highlights.length} private ${pdfProgress.highlights.length === 1 ? 'highlight' : 'highlights'}`
+                      : ''}
+                  </p>
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-hairline">
+                    <div
+                      className="h-full bg-lapis transition-[width] duration-200"
+                      style={{
+                        width: `${computeProgressPercent(
+                          pdfProgress.lastPage,
+                          pdfProgress.totalPages || matchedPdf.pageCount,
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onReadPdf(matchedPdf.slug)}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-lapis px-5 py-2.5 text-sm font-medium text-white dark:text-[#0E0D0B] hover:bg-lapis-hover transition-colors cursor-pointer"
+                >
+                  <BookOpen className="h-4 w-4" />
+                  <span>{pdfProgress ? 'Resume PDF' : 'Read PDF'}</span>
+                </button>
+                <a
+                  href={matchedPdf.pdfUrl}
+                  download={matchedPdf.fileName}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md border border-hairline bg-surface-elevated px-5 py-2.5 text-sm font-medium text-ink hover:bg-surface transition-colors"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Download PDF</span>
+                </a>
+                <OfflineBookButton book={matchedPdf} onWarmReader={warmPdfWorker} />
+                {matchedPdf.epubUrl && (
+                  <a
+                    href={matchedPdf.epubUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-xs text-ink-muted hover:text-ink transition-colors"
+                  >
+                    <span>Legal EPUB ({matchedPdf.epubSourceName || 'external'})</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </div>
+              <p className="mt-3 text-[11px] text-ink-muted leading-relaxed">
+                {matchedPdf.rightsIndia} {matchedPdf.rightsUS}{' '}
+                <a
+                  href={matchedPdf.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline underline-offset-2 hover:text-ink"
+                >
+                  View source
+                </a>
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -186,7 +291,9 @@ export function BookPage({ bookId, onBack }: BookPageProps) {
             Where to read, borrow, or buy
           </h2>
           <p className="mt-2 text-sm text-ink-muted">
-            GranthSetu does not sell books or host files. Every button opens the external website in a new tab. When an exact book page is not confirmed by an API, the link is labeled &ldquo;Search on &lt;site&gt;&rdquo;.
+            {matchedPdf
+              ? 'You can also find legal EPUB copies, library editions, or printed copies on these external sites.'
+              : 'No verified legal PDF is hosted for this book. Below are the legal options where you can check for an EPUB, borrow it, or buy a copy.'}
           </p>
         </div>
 

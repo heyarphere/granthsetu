@@ -1,16 +1,27 @@
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildLinksForBook, cleanIsbn, isSafeHttpUrl } from './src/lib/linkBuilder.ts';
+import {
+  attachLiveTranslateWebSocket,
+  isLiveTranslateConfigured,
+} from './server/liveTranslate.ts';
 import {
   getSmartSearchStatus,
   scheduleBookEmbeddingIndex,
   semanticSearchSupabase,
 } from './server/smartSearch.ts';
+import {
+  WordDefineError,
+  defineWordWithGemini,
+  getWordDefineStatus,
+} from './server/wordDefine.ts';
 import type {
   BookRecord,
+  PdfBookRecord,
   ProviderStatus,
   SearchResponse,
   SourcesConfig,
@@ -31,6 +42,7 @@ const BOOK_CACHE_TTL_MS = 30 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 80;
 const SOURCES_PATH = path.resolve(__dirname, 'config', 'sources.json');
+const PDF_BOOKS_PATH = path.resolve(__dirname, 'config', 'pdf-books.json');
 const USER_AGENT = 'GranthSetu/1.0 (Open-Source Book Search; https://github.com/granthsetu)';
 
 // ---------------------------------------------------------------------------
@@ -75,6 +87,66 @@ function readSourcesConfig(): SourcesConfig {
     throw new Error('Invalid sources.json format: missing sources array');
   }
   return parsed;
+}
+
+function readPdfBooksConfig(): PdfBookRecord[] {
+  try {
+    const raw = fs.readFileSync(PDF_BOOKS_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as { books?: PdfBookRecord[] };
+    return Array.isArray(parsed.books) ? parsed.books : [];
+  } catch {
+    return [];
+  }
+}
+
+function findMatchingPdfBook(
+  book: Pick<BookRecord, 'id' | 'title' | 'authors'>,
+  pdfBooks: PdfBookRecord[],
+): PdfBookRecord | undefined {
+  if (book.id.startsWith('pdf_')) {
+    const slug = book.id.slice(4);
+    return pdfBooks.find((item) => item.slug === slug || item.id === slug);
+  }
+  const normTitle = normalizeText(book.title);
+  if (normTitle.length < 2) return undefined;
+  const normAuthors = book.authors.map(normalizeText).join(' ');
+  return pdfBooks.find((item) => {
+    const titleMatched = item.matchTitles.some((cand) => {
+      const normCand = normalizeText(cand);
+      if (normCand.length < 2) return false;
+      return (
+        normTitle === normCand ||
+        normTitle.startsWith(`${normCand} `) ||
+        normTitle.includes(` ${normCand}`)
+      );
+    });
+    if (!titleMatched) return false;
+    return item.matchAuthors.some((cand) => {
+      const normAuthor = normalizeText(cand);
+      return normAuthor.length >= 2 && normAuthors.includes(normAuthor);
+    });
+  });
+}
+
+function pdfEntryToRecord(entry: PdfBookRecord): BookRecord {
+  return {
+    id: `pdf_${entry.slug}`,
+    title: entry.title,
+    subtitle: entry.originalTitle,
+    authors: [entry.author],
+    firstPublishYear: entry.firstPublishedYear,
+    language: entry.languageCode,
+    languages: [entry.languageCode],
+    publisher: entry.edition,
+    pageCount: entry.pageCount,
+    description: entry.description,
+    subjects: ['Public Domain', entry.language],
+    identifiers: {},
+    dataSources: ['GranthSetu Free Library'],
+    hasVerifiedFreeCopy: true,
+    hasBorrowableCopy: false,
+    pdfSlug: entry.slug,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -791,6 +863,46 @@ app.get('/api/smart-search/status', (_req, res) => {
   res.json(getSmartSearchStatus());
 });
 
+app.get('/api/live-translate/status', (_req, res) => {
+  res.json({ configured: isLiveTranslateConfigured() });
+});
+
+app.get('/api/define/status', (_req, res) => {
+  res.json(getWordDefineStatus());
+});
+
+// Public Supabase Auth configuration for client-side PKCE sign-in.
+// Service role key is intentionally never exposed.
+app.get('/api/auth/config', (_req, res) => {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/$/, '');
+  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const isPlaceholderUrl = /\/\/(xxxx|your[-_]?project|example)\./i.test(url);
+  const configured = Boolean(url && anonKey && /^https?:\/\//i.test(url) && !isPlaceholderUrl);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(
+    configured
+      ? { configured: true, url, anonKey }
+      : { configured: false, url: '', anonKey: '' },
+  );
+});
+
+app.post('/api/define', async (req, res) => {
+  try {
+    const result = await defineWordWithGemini({
+      word: req.body?.word,
+      targetLang: req.body?.targetLang,
+      context: req.body?.context,
+      bookTitle: req.body?.bookTitle,
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err instanceof WordDefineError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    return res.status(502).json({ error: 'Could not look up that word right now.' });
+  }
+});
+
 app.get('/api/search', async (req, res) => {
   const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   const langFilter = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : '';
@@ -921,7 +1033,7 @@ app.get('/api/search', async (req, res) => {
         semanticSettled.status === 'rejected' && semanticSettled.reason instanceof Error
           ? semanticSettled.reason.message
           : 'Smart search is unavailable right now. Showing regular book matches.';
-      console.warn(`[smart-search] Fallback triggered for "${rawQuery}".`);
+      console.info(`[smart-search] Fallback triggered for "${rawQuery}".`);
       providers.push({
         provider: 'Supabase pgvector',
         ok: false,
@@ -932,7 +1044,31 @@ app.get('/api/search', async (req, res) => {
     }
   }
 
-  let merged = mergeBooks(allRecords);
+  const pdfBooks = readPdfBooksConfig();
+  let merged = mergeBooks(allRecords).map((book) => {
+    const pdfMatch = findMatchingPdfBook(book, pdfBooks);
+    return pdfMatch ? { ...book, pdfSlug: pdfMatch.slug, hasVerifiedFreeCopy: true } : book;
+  });
+
+  // Also include matching entries from the verified local Free Library so Hindi/classic
+  // queries always surface local legal PDFs even if upstream APIs return alternate spellings.
+  const normQuery = normalizeText(rawQuery);
+  if (normQuery.length >= 2) {
+    for (const entry of pdfBooks) {
+      const matchesQuery =
+        entry.matchTitles.some((t) => {
+          const normTitle = normalizeText(t);
+          return normTitle.length >= 2 && (normTitle.includes(normQuery) || normQuery.includes(normTitle));
+        }) ||
+        entry.matchAuthors.some((a) => {
+          const normAuthor = normalizeText(a);
+          return normAuthor.length >= 2 && (normQuery.includes(normAuthor) || normAuthor.includes(normQuery));
+        });
+      if (matchesQuery && !merged.some((book) => book.pdfSlug === entry.slug)) {
+        merged.unshift(pdfEntryToRecord(entry));
+      }
+    }
+  }
 
   if (langFilter && langFilter !== 'all') {
     merged = merged.filter((book) =>
@@ -941,7 +1077,7 @@ app.get('/api/search', async (req, res) => {
   }
 
   // Sort results: semantic matches surface first when smart search succeeds;
-  // otherwise standard ranking applies unchanged.
+  // otherwise standard ranking applies unchanged (verified local PDFs get a small boost).
   merged.sort((a, b) => {
     if (smartRequested && searchMode !== 'standard') {
       const simA = a.similarityScore ?? -1;
@@ -952,7 +1088,8 @@ app.get('/api/search', async (req, res) => {
       book.dataSources.length * 3 +
       (book.coverUrl ? 2 : 0) +
       (book.isbn13 ? 1 : 0) +
-      (book.hasVerifiedFreeCopy ? 2 : 0);
+      (book.hasVerifiedFreeCopy ? 2 : 0) +
+      (book.pdfSlug ? 4 : 0);
     return score(b) - score(a);
   });
 
@@ -993,6 +1130,11 @@ app.get('/api/search', async (req, res) => {
   return res.json(payload);
 });
 
+app.get('/api/pdf-books', (_req, res) => {
+  const books = readPdfBooksConfig();
+  return res.json({ total: books.length, books });
+});
+
 app.get('/api/books/:id', async (req, res) => {
   const id = String(req.params.id || '').trim();
   if (!id || id.length > 80 || !/^[a-zA-Z0-9_-]+$/.test(id)) {
@@ -1001,13 +1143,29 @@ app.get('/api/books/:id', async (req, res) => {
 
   try {
     const sourcesConfig = readSourcesConfig();
-    const wasCached = bookCache.has(id);
-    const book = await fetchBookById(id);
+    const pdfBooks = readPdfBooksConfig();
+    if (id.startsWith('pdf_')) {
+      const slug = id.slice(4);
+      const entry = pdfBooks.find((item) => item.slug === slug || item.id === slug);
+      if (!entry) {
+        return res.status(404).json({ error: 'PDF book not found.' });
+      }
+      const book = pdfEntryToRecord(entry);
+      const links = buildLinksForBook(book, sourcesConfig.sources);
+      return res.json({ book, links, cached: false });
+    }
 
-    if (!book) {
+    const wasCached = bookCache.has(id);
+    const rawBook = await fetchBookById(id);
+
+    if (!rawBook) {
       return res.status(404).json({ error: 'Book not found in catalog.' });
     }
 
+    const pdfMatch = findMatchingPdfBook(rawBook, pdfBooks);
+    const book = pdfMatch
+      ? { ...rawBook, pdfSlug: pdfMatch.slug, hasVerifiedFreeCopy: true }
+      : rawBook;
     const links = buildLinksForBook(book, sourcesConfig.sources);
     return res.json({
       book,
@@ -1036,6 +1194,18 @@ app.post('/api/click', (req, res) => {
 });
 
 async function startServer() {
+  // Always serve service worker and manifest fresh so app updates reach users promptly
+  app.use((req, res, next) => {
+    if (req.path === '/sw.js') {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Service-Worker-Allowed', '/');
+    } else if (req.path === '/manifest.webmanifest') {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    }
+    next();
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1051,7 +1221,10 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = http.createServer(app);
+  attachLiveTranslateWebSocket(server);
+
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`GranthSetu server listening on http://localhost:${PORT}`);
   });
 }

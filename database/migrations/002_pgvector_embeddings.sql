@@ -76,6 +76,18 @@ as $$
   limit least(greatest(match_count, 1), 50);
 $$;
 
--- Allow read-only callers (and backend service role) to execute match_books.
--- Writes to public.books remain restricted to the backend SUPABASE_SERVICE_ROLE_KEY.
-grant execute on function public.match_books(vector(768), double precision, integer) to anon, authenticated, service_role;
+-- Ensure RLS stays enabled and backend service_role has required access
+-- when Supabase "Automatic table access" is OFF.
+alter table public.books enable row level security;
+grant usage on schema public to service_role;
+grant select, insert, update, delete on table public.books to service_role;
+
+-- Restrict match_books RPC to the backend service_role only (server/smartSearch.ts
+-- and backend/embeddings.py call it exclusively with SUPABASE_SERVICE_ROLE_KEY).
+-- If browser-side semantic search is ever added later, explicitly grant execute
+-- to anon/authenticated at that time.
+revoke all on function public.match_books(vector(768), double precision, integer)
+  from public, anon, authenticated;
+grant execute on function public.match_books(vector(768), double precision, integer)
+  to service_role;
+

@@ -14,8 +14,11 @@
  *    always go straight to the network.
  */
 
-const APP_CACHE_VERSION = 'v1';
+// Build-stamped version replaced by Vite on every production build (and set to 'dev' in dev server).
+// Changing /sw.js bytes guarantees mobile browsers detect new publishes automatically.
+const APP_CACHE_VERSION = 'v2-__BUILD_VERSION__';
 const APP_SHELL_CACHE = `granthsetu-app-shell-${APP_CACHE_VERSION}`;
+// Separate, unversioned cache for user-saved legal PDFs — NEVER deleted on app updates.
 const OFFLINE_BOOKS_CACHE = 'granthsetu-offline-books-v1';
 
 const APP_SHELL_URLS = [
@@ -135,6 +138,11 @@ async function buildPdfResponse(cachedResponse, request) {
   });
 }
 
+function isHtmlResponse(response) {
+  const ct = (response.headers.get('content-type') || '').toLowerCase();
+  return ct.includes('text/html');
+}
+
 /**
  * Cache HTML shell plus any referenced /assets/* files (including the PDF.js worker
  * when discovered via runtime fetches) so the app opens cleanly offline.
@@ -143,9 +151,10 @@ async function cacheShellResources(cache) {
   await Promise.allSettled(
     APP_SHELL_URLS.map(async (url) => {
       try {
-        const res = await fetch(url, { cache: 'no-cache' });
+        const res = await fetch(url, { cache: 'no-store' });
         if (!res.ok) return;
         if (url === '/') {
+          if (!isHtmlResponse(res)) return;
           const html = await res.clone().text();
           await cache.put(url, res);
           // Also precache hashed JS/CSS referenced by this fresh HTML shell
@@ -154,12 +163,16 @@ async function cacheShellResources(cache) {
           await Promise.allSettled(
             uniqueAssets.map(async (assetUrl) => {
               const assetRes = await fetch(assetUrl);
-              if (assetRes.ok) await cache.put(assetUrl, assetRes);
+              if (assetRes.ok && !isHtmlResponse(assetRes)) {
+                await cache.put(assetUrl, assetRes);
+              }
             }),
           );
           return;
         }
-        await cache.put(url, res);
+        if (!isHtmlResponse(res)) {
+          await cache.put(url, res);
+        }
       } catch {
         // Ignore individual asset failure during install
       }
@@ -169,7 +182,12 @@ async function cacheShellResources(cache) {
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(APP_SHELL_CACHE).then((cache) => cacheShellResources(cache)),
+    (async () => {
+      const cache = await caches.open(APP_SHELL_CACHE);
+      await cacheShellResources(cache);
+      // Activate the new service worker immediately so published updates reach phones automatically.
+      await self.skipWaiting();
+    })(),
   );
 });
 
@@ -186,6 +204,11 @@ self.addEventListener('activate', (event) => {
           .map((oldKey) => caches.delete(oldKey)),
       );
       await self.clients.claim();
+      // Notify open tabs/PWA windows so they can safely reload onto the new build once.
+      const clients = await self.clients.matchAll({ type: 'window' });
+      for (const client of clients) {
+        client.postMessage({ type: 'SW_UPDATED', version: APP_CACHE_VERSION });
+      }
     })(),
   );
 });
@@ -195,6 +218,8 @@ self.addEventListener('message', (event) => {
   if (!data || typeof data !== 'object') return;
   if (data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  } else if (data.type === 'GET_VERSION' && event.source) {
+    event.source.postMessage({ type: 'SW_VERSION', version: APP_CACHE_VERSION });
   }
 });
 
@@ -214,10 +239,11 @@ self.addEventListener('fetch', (event) => {
 
   const { pathname } = url;
 
-  // Never intercept API calls, service worker updates, or Vite dev-mode modules
+  // Never intercept API calls, service worker updates, version checks, or Vite dev-mode modules
   if (
     pathname.startsWith('/api/') ||
     pathname === '/sw.js' ||
+    pathname === '/version.json' ||
     isDevAsset(pathname)
   ) {
     return;
@@ -239,15 +265,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. HTML navigations: network-first so app updates always arrive promptly,
+  // 2. HTML navigations: network-first (no-store) so app updates always arrive promptly,
   //    falling back to cached app shell when offline.
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {
         const shellCache = await caches.open(APP_SHELL_CACHE);
         try {
-          const fresh = await fetch(request, { cache: 'no-cache' });
-          if (fresh.ok) {
+          const fresh = await fetch(request, { cache: 'no-store' });
+          if (fresh.ok && isHtmlResponse(fresh)) {
             await shellCache.put('/', fresh.clone());
           }
           return fresh;
@@ -269,15 +295,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Hashed production assets (JS, CSS, PDF.js worker): cache-first with background refresh safety
+  // 3. Hashed production assets (JS, CSS, PDF.js worker): cache-first, never poisoning cache with HTML
   if (isHashedAsset(pathname)) {
     event.respondWith(
       (async () => {
         const shellCache = await caches.open(APP_SHELL_CACHE);
         const cached = await shellCache.match(request);
-        if (cached) return cached;
+        if (cached && !isHtmlResponse(cached)) return cached;
         const fresh = await fetch(request);
-        if (fresh.ok) {
+        if (fresh.ok && !isHtmlResponse(fresh)) {
           await shellCache.put(request, fresh.clone());
         }
         return fresh;
@@ -286,7 +312,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4. Static shell icons & manifest: stale-while-revalidate
+  // 4. Web manifest: network-first so home screen metadata updates promptly
+  if (pathname === '/manifest.webmanifest') {
+    event.respondWith(
+      (async () => {
+        const shellCache = await caches.open(APP_SHELL_CACHE);
+        try {
+          const fresh = await fetch(request, { cache: 'no-cache' });
+          if (fresh.ok && !isHtmlResponse(fresh)) {
+            await shellCache.put(request, fresh.clone());
+          }
+          return fresh;
+        } catch {
+          return (await shellCache.match(request)) || new Response(null, { status: 504 });
+        }
+      })(),
+    );
+    return;
+  }
+
+  // 5. Static shell icons: stale-while-revalidate (skip HTML fallbacks)
   if (isStaticShellAsset(pathname)) {
     event.respondWith(
       (async () => {
@@ -294,7 +339,9 @@ self.addEventListener('fetch', (event) => {
         const cached = await shellCache.match(request);
         const fetchPromise = fetch(request)
           .then(async (fresh) => {
-            if (fresh.ok) await shellCache.put(request, fresh.clone());
+            if (fresh.ok && !isHtmlResponse(fresh)) {
+              await shellCache.put(request, fresh.clone());
+            }
             return fresh;
           })
           .catch(() => cached);

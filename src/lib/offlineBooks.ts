@@ -374,6 +374,39 @@ export function useOfflineBooks() {
   };
 }
 
+const RELOADED_VERSION_KEY = 'granthsetu-sw-reloaded-version';
+const RELOADED_AT_KEY = 'granthsetu-sw-reloaded-at';
+const RELOAD_COOLDOWN_MS = 15_000;
+const VERSION_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+
+function isUserTypingInForm(): boolean {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  const tag = active.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return Boolean(active.isContentEditable);
+}
+
+function safeReloadForUpdate(targetVersion?: string): boolean {
+  if (typeof window === 'undefined' || !navigator.onLine) return false;
+  try {
+    const now = Date.now();
+    const lastVersion = window.sessionStorage.getItem(RELOADED_VERSION_KEY);
+    const lastAt = Number(window.sessionStorage.getItem(RELOADED_AT_KEY) || 0);
+    if (targetVersion && lastVersion === targetVersion) return false;
+    if (Number.isFinite(lastAt) && now - lastAt < RELOAD_COOLDOWN_MS) return false;
+    if (targetVersion) {
+      window.sessionStorage.setItem(RELOADED_VERSION_KEY, targetVersion);
+    }
+    window.sessionStorage.setItem(RELOADED_AT_KEY, String(now));
+  } catch {
+    // sessionStorage unavailable (e.g. strict private browsing); still allow reload
+  }
+  window.location.reload();
+  return true;
+}
+
 export function useServiceWorkerUpdate() {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
   const [updateReady, setUpdateReady] = useState(false);
@@ -381,13 +414,97 @@ export function useServiceWorkerUpdate() {
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
-    let refreshing = false;
+    let cancelled = false;
+    let hadController = Boolean(navigator.serviceWorker.controller);
     let registrationRef: ServiceWorkerRegistration | null = null;
+    let loadedVersion: string | null = null;
+    let latestRemoteVersion: string | undefined;
+    let fallbackTimer: number | null = null;
+
+    const clearFallbackTimer = () => {
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+
+    const triggerUpdateReload = (version?: string) => {
+      if (cancelled || !navigator.onLine) return;
+      if (isUserTypingInForm()) {
+        // Don't interrupt someone typing in a form; let them tap "Update & reload".
+        setUpdateReady(true);
+        return;
+      }
+      clearFallbackTimer();
+      safeReloadForUpdate(version || latestRemoteVersion);
+    };
 
     const onControllerChange = () => {
-      if (refreshing) return;
-      refreshing = true;
-      window.location.reload();
+      if (!hadController) {
+        // First-ever SW install on a brand-new visitor — do not reload unnecessarily.
+        hadController = true;
+        return;
+      }
+      triggerUpdateReload(latestRemoteVersion);
+    };
+
+    const onWorkerMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; version?: unknown } | null;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'SW_UPDATED') {
+        const version = typeof data.version === 'string' ? data.version : undefined;
+        if (!hadController) {
+          hadController = true;
+          return;
+        }
+        triggerUpdateReload(version);
+      }
+    };
+
+    const checkRemoteVersion = async () => {
+      if (cancelled || !navigator.onLine) return;
+      try {
+        const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return;
+        const payload = (await res.json()) as { version?: unknown };
+        const remote =
+          typeof payload.version === 'string' ? payload.version.trim() : '';
+        if (!remote || remote.length > 64 || remote === 'dev') return;
+
+        if (!loadedVersion) {
+          loadedVersion = remote;
+          return;
+        }
+        if (remote === loadedVersion) return;
+
+        latestRemoteVersion = remote;
+        void registrationRef?.update().catch(() => {});
+
+        if (isUserTypingInForm()) {
+          setUpdateReady(true);
+          return;
+        }
+
+        // If the browser hasn't swapped the SW controller shortly (common in iOS Safari),
+        // reload once directly to pick up the fresh index.html and hashed bundles.
+        clearFallbackTimer();
+        fallbackTimer = window.setTimeout(() => {
+          triggerUpdateReload(remote);
+        }, 2500);
+      } catch {
+        // Offline or preview restriction — ignore safely
+      }
+    };
+
+    const activateOrQueueWaiting = (worker: ServiceWorker) => {
+      setWaitingWorker(worker);
+      if (isUserTypingInForm()) {
+        setUpdateReady(true);
+        return;
+      }
+      worker.postMessage({ type: 'SKIP_WAITING' });
     };
 
     const register = async () => {
@@ -396,11 +513,11 @@ export function useServiceWorkerUpdate() {
           scope: '/',
           updateViaCache: 'none',
         });
+        if (cancelled) return;
         registrationRef = reg;
 
         if (reg.waiting && navigator.serviceWorker.controller) {
-          setWaitingWorker(reg.waiting);
-          setUpdateReady(true);
+          activateOrQueueWaiting(reg.waiting);
         }
 
         reg.addEventListener('updatefound', () => {
@@ -411,8 +528,7 @@ export function useServiceWorkerUpdate() {
               installing.state === 'installed' &&
               navigator.serviceWorker.controller
             ) {
-              setWaitingWorker(installing);
-              setUpdateReady(true);
+              activateOrQueueWaiting(installing);
             }
           });
         });
@@ -426,31 +542,51 @@ export function useServiceWorkerUpdate() {
       }
     };
 
+    const checkNow = () => {
+      if (!navigator.onLine) return;
+      void registrationRef?.update().catch(() => {});
+      void checkRemoteVersion();
+    };
+
     const checkOnResume = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void registrationRef?.update().catch(() => {});
+      if (document.visibilityState === 'visible') {
+        checkNow();
       }
     };
 
-    const checkOnOnline = () => {
-      void registrationRef?.update().catch(() => {});
+    const checkOnPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        checkNow();
+      }
     };
 
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    navigator.serviceWorker.addEventListener('message', onWorkerMessage);
     document.addEventListener('visibilitychange', checkOnResume);
-    window.addEventListener('online', checkOnOnline);
+    window.addEventListener('pageshow', checkOnPageShow);
+    window.addEventListener('online', checkNow);
+    const intervalId = window.setInterval(checkOnResume, VERSION_CHECK_INTERVAL_MS);
+
     void register();
+    void checkRemoteVersion();
 
     return () => {
+      cancelled = true;
+      clearFallbackTimer();
+      window.clearInterval(intervalId);
       navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      navigator.serviceWorker.removeEventListener('message', onWorkerMessage);
       document.removeEventListener('visibilitychange', checkOnResume);
-      window.removeEventListener('online', checkOnOnline);
+      window.removeEventListener('pageshow', checkOnPageShow);
+      window.removeEventListener('online', checkNow);
     };
   }, []);
 
   const applyUpdate = useCallback(() => {
     if (waitingWorker) {
       waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      // Fallback in case the worker is already activating/redundant
+      window.setTimeout(() => safeReloadForUpdate(), 800);
     } else {
       window.location.reload();
     }
@@ -458,3 +594,4 @@ export function useServiceWorkerUpdate() {
 
   return { updateReady, applyUpdate };
 }
+

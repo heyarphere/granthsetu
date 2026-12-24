@@ -874,15 +874,31 @@ app.get('/api/define/status', (_req, res) => {
 // Public Supabase Auth configuration for client-side PKCE sign-in.
 // Service role key is intentionally never exposed.
 app.get('/api/auth/config', (_req, res) => {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
-  const isPlaceholderUrl = /\/\/(xxxx|your[-_]?project|example)\./i.test(url);
-  const configured = Boolean(url && anonKey && /^https?:\/\//i.test(url) && !isPlaceholderUrl);
+  const isPlaceholder = (v: string) => /\/\/(xxxx|your[-_]?project|example)\./i.test(v);
+  const isHttp = (v: string) => /^https?:\/\//i.test(v);
+
+  const urlCandidates = [process.env.SUPABASE_URL, process.env.VITE_SUPABASE_URL]
+    .map((v) => (v || '').trim().replace(/\/$/, ''))
+    .filter(Boolean);
+  const keyCandidates = [process.env.SUPABASE_ANON_KEY, process.env.VITE_SUPABASE_ANON_KEY]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+
+  const validUrl = urlCandidates.find((v) => isHttp(v) && !isPlaceholder(v)) ?? '';
+  const anonKey = keyCandidates[0] ?? '';
+
+  let reason: string | undefined;
+  if (urlCandidates.length === 0) reason = 'missing_url';
+  else if (!urlCandidates.some(isHttp)) reason = 'invalid_url';
+  else if (!validUrl) reason = 'placeholder_url';
+  else if (!anonKey) reason = 'missing_anon_key';
+
+  const configured = !reason;
   res.setHeader('Cache-Control', 'no-store');
   res.json(
     configured
-      ? { configured: true, url, anonKey }
-      : { configured: false, url: '', anonKey: '' },
+      ? { configured: true, url: validUrl, anonKey }
+      : { configured: false, url: '', anonKey: '', reason },
   );
 });
 
@@ -1194,11 +1210,31 @@ app.post('/api/click', (req, res) => {
 });
 
 async function startServer() {
-  // Always serve service worker and manifest fresh so app updates reach users promptly
+  const setNoStoreHeaders = (res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+  };
+
+  // Always serve service worker, version metadata, and manifest fresh so app updates reach phones promptly
   app.use((req, res, next) => {
     if (req.path === '/sw.js') {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      setNoStoreHeaders(res);
       res.setHeader('Service-Worker-Allowed', '/');
+      if (process.env.NODE_ENV !== 'production') {
+        const swPath = path.resolve(__dirname, 'public/sw.js');
+        if (fs.existsSync(swPath)) {
+          const devSw = fs.readFileSync(swPath, 'utf8').replaceAll('__BUILD_VERSION__', 'dev');
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          return res.send(devSw);
+        }
+      }
+    } else if (req.path === '/version.json') {
+      setNoStoreHeaders(res);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      if (process.env.NODE_ENV !== 'production') {
+        return res.json({ version: 'dev' });
+      }
     } else if (req.path === '/manifest.webmanifest') {
       res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
@@ -1215,8 +1251,41 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    const distAssetsPath = path.join(distPath, 'assets');
+
+    // Hashed Vite bundles are immutable; if a stale client asks for an old missing chunk,
+    // return 404 (never fall through to index.html, which would poison browser/SW caches).
+    app.use('/assets', express.static(distAssetsPath, { immutable: true, maxAge: '1y' }));
+    app.use('/assets', (_req, res) => {
+      setNoStoreHeaders(res);
+      res.status(404).end();
+    });
+
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (
+            normalized.endsWith('.html') ||
+            normalized.endsWith('/sw.js') ||
+            normalized.endsWith('/version.json')
+          ) {
+            setNoStoreHeaders(res);
+            if (normalized.endsWith('/sw.js')) {
+              res.setHeader('Service-Worker-Allowed', '/');
+            }
+          } else if (normalized.endsWith('/manifest.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          }
+        },
+      }),
+    );
+
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ error: 'Not found' });
+      }
+      setNoStoreHeaders(res);
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

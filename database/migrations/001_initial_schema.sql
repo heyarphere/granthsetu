@@ -61,27 +61,46 @@ alter table public.books enable row level security;
 alter table public.search_cache enable row level security;
 alter table public.click_events enable row level security;
 
--- Public read-only access to non-sensitive book metadata
+-- Explicit least-privilege schema and table grants
+-- (Required when Supabase "Automatic table access" is OFF)
+grant usage on schema public to anon, authenticated, service_role;
+
+revoke all on table public.books, public.search_cache, public.click_events
+  from public, anon, authenticated;
+
+-- Public read-only access to non-sensitive book catalog metadata
+grant select on table public.books to anon, authenticated;
+grant select, insert, update, delete on table public.books to service_role;
+
+drop policy if exists "Public can read books" on public.books;
 create policy "Public can read books"
   on public.books
   for select
   to anon, authenticated
   using (true);
 
--- Public read-only access to search cache
+-- Public read-only access to non-expired search cache entries
+grant select on table public.search_cache to anon, authenticated;
+grant select, insert, update, delete on table public.search_cache to service_role;
+
+drop policy if exists "Public can read search cache" on public.search_cache;
 create policy "Public can read search cache"
   on public.search_cache
   for select
   to anon, authenticated
   using (expires_at > now());
 
--- Click events are write-only via backend service role; nobody can browse raw logs publicly.
+-- Click events are backend-only; anon and authenticated have no table grants or read access.
+grant select, insert, delete on table public.click_events to service_role;
+
+drop policy if exists "Deny public read on click events" on public.click_events;
 create policy "Deny public read on click events"
   on public.click_events
   for select
   to anon, authenticated
   using (false);
 
--- Note: Insert/update operations run exclusively from the FastAPI backend
+-- Note: Insert/update/delete operations run exclusively from the server backend
 -- using the server-side SUPABASE_SERVICE_ROLE_KEY (which bypasses RLS safely
--- while keeping browser keys read-only).
+-- while keeping browser keys strictly read-only).
+

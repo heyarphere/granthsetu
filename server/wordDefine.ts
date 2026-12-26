@@ -4,6 +4,7 @@ import {
   findLanguageByCode,
   normalizeLanguageCode,
 } from '../src/lib/languages.ts';
+import { AiRateLimitError, consumeAiDailyQuota } from './aiRateLimit.ts';
 
 export const WORD_DEFINE_MODEL = 'gemini-helium';
 const MAX_WORD_LENGTH = 64;
@@ -23,6 +24,7 @@ export interface WordDefinitionResult {
   pronunciation: string;
   synonyms: string[];
   cached: boolean;
+  remainingToday?: number;
 }
 
 interface CacheEntry {
@@ -115,6 +117,7 @@ export interface DefineWordInput {
   targetLang: unknown;
   context?: unknown;
   bookTitle?: unknown;
+  clientKey?: string;
 }
 
 export class WordDefineError extends Error {
@@ -152,6 +155,15 @@ export async function defineWordWithGemini(
   const ai = getGeminiClient();
   if (!ai) {
     throw new WordDefineError('Word lookup is not configured on the server yet.', 503);
+  }
+
+  const quota = consumeAiDailyQuota('define', input.clientKey);
+  if (!quota.allowed) {
+    throw new AiRateLimitError(
+      quota.message || 'Daily word lookup limit reached.',
+      quota.retryAfterSeconds || 60,
+      quota.scope || 'ip_day',
+    );
   }
 
   const promptParts = [
@@ -259,5 +271,5 @@ export async function defineWordWithGemini(
   };
 
   setCachedDefinition(cacheKey, result);
-  return { ...result, cached: false };
+  return { ...result, cached: false, remainingToday: quota.remainingToday };
 }

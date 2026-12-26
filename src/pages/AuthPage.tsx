@@ -9,6 +9,7 @@ import {
   Loader2,
   LogOut,
   MailCheck,
+  Trash2,
   X,
 } from 'lucide-react';
 import { BookLockAnimation } from '../components/BookLockAnimation.tsx';
@@ -64,6 +65,7 @@ export function AuthPage({ view, onNavigate }: AuthPageProps) {
     clearPasswordRecovery,
     getClient,
     signOut,
+    deleteAccount,
   } = useAuth();
 
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot' | 'reset'>(
@@ -85,6 +87,9 @@ export function AuthPage({ view, onNavigate }: AuthPageProps) {
   const [signupUnlockedName, setSignupUnlockedName] = useState<string | null>(null);
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
   const [resendBusy, setResendBusy] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   useEffect(() => {
     if (view === 'reset' || passwordRecovery) {
@@ -377,6 +382,27 @@ export function AuthPage({ view, onNavigate }: AuthPageProps) {
     onNavigate('#/signin');
   };
 
+  const handleDeleteAccount = async () => {
+    setError(null);
+    setNotice(null);
+    if (deleteConfirmText.trim() !== 'DELETE') {
+      setError('Please type DELETE to confirm permanent account deletion.');
+      return;
+    }
+    setDeleteBusy(true);
+    const { error: delErr } = await deleteAccount();
+    setDeleteBusy(false);
+    if (delErr) {
+      setError(delErr);
+      return;
+    }
+    setShowDeleteConfirm(false);
+    setDeleteConfirmText('');
+    setNotice('Your account has been permanently deleted. Local device data (My Shelf and saved offline books) was not deleted.');
+    setMode('signin');
+    onNavigate('#/signin');
+  };
+
   // Signed-in account / library card view (unless resetting password)
   if ((view === 'account' || (user && view !== 'reset' && !passwordRecovery && !signupUnlockedName))) {
     if (!authLoading && user) {
@@ -450,12 +476,83 @@ export function AuthPage({ view, onNavigate }: AuthPageProps) {
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                disabled={submitting}
-                className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-rose-400/35 px-4 text-xs font-medium text-rose-200 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer"
+                disabled={submitting || deleteBusy}
+                className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-600 px-4 text-xs font-medium text-slate-200 hover:bg-slate-800/70 disabled:opacity-50 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{submitting ? 'Signing out…' : 'Sign out'}</span>
               </button>
+
+              <div className="mt-4 border-t border-slate-800 pt-4">
+                {!showDeleteConfirm ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setDeleteConfirmText('');
+                      setShowDeleteConfirm(true);
+                    }}
+                    disabled={submitting || deleteBusy}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-rose-400/35 px-4 text-xs font-medium text-rose-200 hover:bg-rose-500/10 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Delete account</span>
+                  </button>
+                ) : (
+                  <div className="space-y-3 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3.5 text-left">
+                    <p className="text-xs font-semibold text-rose-100">
+                      Permanently delete your account?
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-rose-100/85">
+                      This removes your sign-in credentials and profile from Supabase Auth immediately after server verification. Your local My Shelf, highlights, and saved offline books remain on this device.
+                    </p>
+                    <div>
+                      <label
+                        htmlFor="delete-account-confirm"
+                        className="block text-[11px] font-medium text-rose-100"
+                      >
+                        Type <span className="font-mono font-bold">DELETE</span> to confirm
+                      </label>
+                      <input
+                        id="delete-account-confirm"
+                        type="text"
+                        value={deleteConfirmText}
+                        onChange={(e) => setDeleteConfirmText(e.target.value)}
+                        autoComplete="off"
+                        placeholder="DELETE"
+                        className="mt-1.5 min-h-[40px] w-full rounded-lg border border-rose-400/40 bg-[#081224] px-3 text-xs text-white placeholder:text-slate-500 focus:border-rose-300 focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteAccount()}
+                        disabled={deleteBusy || deleteConfirmText.trim() !== 'DELETE'}
+                        className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-rose-500 px-3 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-45 cursor-pointer"
+                      >
+                        {deleteBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>{deleteBusy ? 'Deleting…' : 'Confirm delete'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDeleteConfirm(false);
+                          setDeleteConfirmText('');
+                          setError(null);
+                        }}
+                        disabled={deleteBusy}
+                        className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-slate-600 px-3 text-xs font-medium text-slate-200 hover:bg-slate-800/70 disabled:opacity-50 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </motion.div>

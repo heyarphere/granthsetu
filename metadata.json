@@ -1,6 +1,5 @@
 {
   "name": "GranthSetu",
   "description": "An open-source book search website that bridges readers to legal buy, borrow, read-free, and library links worldwide.",
-  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

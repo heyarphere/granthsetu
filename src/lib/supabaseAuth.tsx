@@ -95,6 +95,7 @@ export interface AuthContextValue {
   clearPasswordRecovery: () => void;
   getClient: () => Promise<SupabaseClient | null>;
   signOut: () => Promise<{ error: string | null }>;
+  deleteAccount: () => Promise<{ error: string | null }>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -167,6 +168,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error: null };
   }, []);
 
+  const deleteAccount = useCallback(async () => {
+    const client = await getSupabaseAuthClient();
+    if (!client) {
+      return { error: 'Supabase Auth is not connected right now.' };
+    }
+    const { data: freshSession } = await client.auth.getSession();
+    const accessToken = freshSession.session?.access_token || session?.access_token || '';
+    if (!accessToken) {
+      return { error: 'Please sign in again before deleting your account.' };
+    }
+
+    try {
+      const res = await fetch('/api/account', {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ confirm: 'DELETE' }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as { error?: string; deleted?: boolean };
+      if (!res.ok || !payload.deleted) {
+        return {
+          error: payload.error || 'Could not delete your account right now. Please try again.',
+        };
+      }
+    } catch {
+      return { error: 'Could not reach the server to delete your account.' };
+    }
+
+    await client.auth.signOut({ scope: 'local' }).catch(() => {});
+    setSession(null);
+    setPasswordRecovery(false);
+    return { error: null };
+  }, [session]);
+
   const clearPasswordRecovery = useCallback(() => {
     setPasswordRecovery(false);
   }, []);
@@ -182,8 +219,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearPasswordRecovery,
       getClient: getSupabaseAuthClient,
       signOut,
+      deleteAccount,
     }),
-    [configured, loading, session, passwordRecovery, clearPasswordRecovery, signOut],
+    [configured, loading, session, passwordRecovery, clearPasswordRecovery, signOut, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

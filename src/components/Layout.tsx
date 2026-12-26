@@ -8,7 +8,6 @@ export type RoutePath =
   | { page: 'library' }
   | { page: 'paths'; goal?: string; share?: string; done?: string }
   | { page: 'shelf' }
-  | { page: 'translate' }
   | { page: 'signin' }
   | { page: 'signup' }
   | { page: 'reset' }
@@ -41,9 +40,6 @@ export function Layout({
     { label: 'Library', hash: '#/library', active: route.page === 'library' || route.page === 'read' },
     { label: 'Paths', hash: '#/paths', active: route.page === 'paths' },
     { label: 'My Shelf', hash: '#/shelf', active: route.page === 'shelf' },
-    { label: 'Translate', hash: '#/translate', active: route.page === 'translate' },
-    { label: 'Sources', hash: '#/sources', active: route.page === 'sources' },
-    { label: 'About', hash: '#/about', active: route.page === 'about' },
   ];
 
   return (
@@ -150,14 +146,16 @@ export function Layout({
             <span aria-hidden="true">·</span>
             <span>No selling, payments, or pirated files</span>
           </div>
-          <div className="flex items-center gap-5">
+          <nav aria-label="Footer navigation" className="flex items-center gap-5">
             <a
               href="#/sources"
               onClick={(e) => {
                 e.preventDefault();
                 onNavigate('#/sources');
               }}
-              className="hover:text-ink transition-colors whitespace-nowrap"
+              className={`hover:text-ink transition-colors whitespace-nowrap ${
+                route.page === 'sources' ? 'text-ink font-medium' : ''
+              }`}
             >
               Sources
             </a>
@@ -167,7 +165,9 @@ export function Layout({
                 e.preventDefault();
                 onNavigate('#/about');
               }}
-              className="hover:text-ink transition-colors whitespace-nowrap"
+              className={`hover:text-ink transition-colors whitespace-nowrap ${
+                route.page === 'about' ? 'text-ink font-medium' : ''
+              }`}
             >
               About
             </a>
@@ -177,11 +177,13 @@ export function Layout({
                 e.preventDefault();
                 onNavigate('#/privacy');
               }}
-              className="hover:text-ink transition-colors whitespace-nowrap"
+              className={`hover:text-ink transition-colors whitespace-nowrap ${
+                route.page === 'privacy' ? 'text-ink font-medium' : ''
+              }`}
             >
               Privacy
             </a>
-          </div>
+          </nav>
         </div>
       </footer>
     </div>

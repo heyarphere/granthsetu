@@ -16,6 +16,7 @@ import {
   ExternalLink,
   Highlighter,
   Info,
+  Languages,
   Maximize2,
   Minimize2,
   Moon,
@@ -29,6 +30,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { OfflineBookButton } from '../components/OfflineBookButton.tsx';
+import { PageTranslatePopover } from '../components/PageTranslatePopover.tsx';
 import { WordLookupPopover } from '../components/WordLookupPopover.tsx';
 import { readOfflinePdfBytes } from '../lib/offlineBooks.ts';
 import { findPdfBookBySlug } from '../lib/pdfLibrary.ts';
@@ -205,6 +207,7 @@ export function PdfReaderPage({ slug, startPage, onBack, onGoLibrary }: PdfReade
   const [editColor, setEditColor] = useState<HighlightColor>('amber');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [wordLookup, setWordLookup] = useState<{ word: string; context?: string } | null>(null);
+  const [showPageTranslate, setShowPageTranslate] = useState(false);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const flipHostRef = useRef<HTMLDivElement | null>(null);
@@ -834,7 +837,9 @@ export function PdfReaderPage({ slug, startPage, onBack, onGoLibrary }: PdfReade
         if (e.key === 'Escape') target.blur();
         return;
       }
-      if (e.key === 'Escape' && wordLookup) {
+      if (e.key === 'Escape' && showPageTranslate) {
+        setShowPageTranslate(false);
+      } else if (e.key === 'Escape' && wordLookup) {
         setWordLookup(null);
       } else if (e.key === 'Escape' && drawer) {
         setDrawer(null);
@@ -848,7 +853,7 @@ export function PdfReaderPage({ slug, startPage, onBack, onGoLibrary }: PdfReade
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawer, wordLookup, handlePrev, handleNext]);
+  }, [drawer, wordLookup, showPageTranslate, handlePrev, handleNext]);
 
   const toggleFullscreen = async () => {
     try {
@@ -1104,7 +1109,10 @@ export function PdfReaderPage({ slug, startPage, onBack, onGoLibrary }: PdfReade
           {/* Word meaning lookup (70 languages) */}
           <button
             type="button"
-            onClick={() => setWordLookup((prev) => (prev ? null : { word: '' }))}
+            onClick={() => {
+              setShowPageTranslate(false);
+              setWordLookup((prev) => (prev ? null : { word: '' }));
+            }}
             aria-label="Look up word meaning"
             title="Look up word meaning (70 languages)"
             className={`hidden sm:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md transition-colors cursor-pointer ${
@@ -1118,6 +1126,30 @@ export function PdfReaderPage({ slug, startPage, onBack, onGoLibrary }: PdfReade
             }`}
           >
             <BookA className="h-4 w-4" />
+          </button>
+
+          {/* Translate current page (English, Hindi, German, Japanese) */}
+          <button
+            type="button"
+            onClick={() => {
+              setWordLookup(null);
+              setShowPageTranslate((prev) => !prev);
+            }}
+            disabled={!pdfDoc || loading}
+            aria-label="Translate current page"
+            aria-pressed={showPageTranslate}
+            title="Translate current page (English, Hindi, German, Japanese)"
+            className={`hidden sm:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md transition-colors cursor-pointer disabled:opacity-40 ${
+              showPageTranslate
+                ? darkReading
+                  ? 'bg-[#2B251F] text-[#E5B46A]'
+                  : 'bg-[#E1D9C9] text-[#1E3A8A]'
+                : darkReading
+                  ? 'hover:bg-[#2B251F]'
+                  : 'hover:bg-[#E7E0D3]'
+            }`}
+          >
+            <Languages className="h-4 w-4" />
           </button>
 
           {/* Add private highlight (visible sm+; phones open via Saved button in footer) */}
@@ -1502,6 +1534,7 @@ export function PdfReaderPage({ slug, startPage, onBack, onGoLibrary }: PdfReade
                 type="button"
                 onClick={() => {
                   const shortPhrase = pendingSelection.quote.slice(0, 64);
+                  setShowPageTranslate(false);
                   setWordLookup({ word: shortPhrase });
                   setPendingSelection(null);
                   setSelectionNote('');
@@ -2035,6 +2068,17 @@ export function PdfReaderPage({ slug, startPage, onBack, onGoLibrary }: PdfReade
         />
       )}
 
+      {/* Current-page translation popover (English, Hindi, German, Japanese) */}
+      {showPageTranslate && pdfDoc && !loading && !error && (
+        <PageTranslatePopover
+          pdfDoc={pdfDoc}
+          currentPage={currentPage}
+          bookTitle={book.title}
+          darkReading={darkReading}
+          onClose={() => setShowPageTranslate(false)}
+        />
+      )}
+
       {/* Slim Bottom Controls Bar */}
       <footer
         className={`flex h-14 shrink-0 items-center justify-between gap-1 sm:gap-2 border-t px-1.5 sm:px-4 ${
@@ -2116,12 +2160,31 @@ export function PdfReaderPage({ slug, startPage, onBack, onGoLibrary }: PdfReade
           </button>
           <button
             type="button"
-            onClick={() => setWordLookup((prev) => (prev ? null : { word: '' }))}
+            onClick={() => {
+              setShowPageTranslate(false);
+              setWordLookup((prev) => (prev ? null : { word: '' }));
+            }}
             aria-label="Look up word meaning"
             title="Word meaning (70 languages)"
             className="sm:hidden inline-flex min-h-[44px] min-w-[38px] items-center justify-center rounded-md hover:bg-current/5 cursor-pointer"
           >
             <BookA className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setWordLookup(null);
+              setShowPageTranslate((prev) => !prev);
+            }}
+            disabled={!pdfDoc || loading}
+            aria-label="Translate current page"
+            aria-pressed={showPageTranslate}
+            title="Translate current page"
+            className={`sm:hidden inline-flex min-h-[44px] min-w-[38px] items-center justify-center rounded-md hover:bg-current/5 disabled:opacity-40 cursor-pointer ${
+              showPageTranslate ? (darkReading ? 'text-[#E5B46A]' : 'text-[#1E3A8A]') : ''
+            }`}
+          >
+            <Languages className="h-4 w-4" />
           </button>
           <button
             type="button"

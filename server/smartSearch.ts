@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import type { BookRecord } from '../src/lib/types.ts';
+import { consumeAiDailyQuota } from './aiRateLimit.ts';
 
 export const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL?.trim() || 'gemini-embedding-2';
 export const EMBEDDING_DIMENSIONS = Number(process.env.EMBEDDING_DIMENSIONS || 768);
@@ -244,6 +245,7 @@ export async function semanticSearchSupabase(
   query: string,
   matchCount = 15,
   matchThreshold = 0.35,
+  clientKey?: string,
 ): Promise<BookRecord[]> {
   const status = getSmartSearchStatus();
   if (!status.geminiConfigured) {
@@ -258,6 +260,13 @@ export async function semanticSearchSupabase(
 
   if (Date.now() < supabaseBackoffUntil) {
     throw new Error('Smart search is unavailable right now. Showing regular book matches.');
+  }
+
+  const quota = consumeAiDailyQuota('smartSearch', clientKey);
+  if (!quota.allowed) {
+    throw new Error(
+      quota.message || 'Smart search daily limit reached. Showing regular book matches.',
+    );
   }
 
   const queryEmbedding = await generateTextEmbedding(query);
@@ -355,6 +364,11 @@ export function scheduleBookEmbeddingIndex(books: BookRecord[]): void {
       if (Date.now() < supabaseBackoffUntil) {
         indexedBookIds.delete(book.id);
         continue;
+      }
+      const indexQuota = consumeAiDailyQuota('embeddingIndex', 'system');
+      if (!indexQuota.allowed) {
+        indexedBookIds.delete(book.id);
+        break;
       }
       try {
         const text = buildBookEmbeddingText(book);

@@ -12,7 +12,6 @@ import { AuthPage } from './pages/AuthPage.tsx';
 import { BookPage } from './pages/BookPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { LibraryPage } from './pages/LibraryPage.tsx';
-import { LiveTranslatePage } from './pages/LiveTranslatePage.tsx';
 import { MyShelfPage } from './pages/MyShelfPage.tsx';
 import { PdfReaderPage } from './pages/PdfReaderPage.tsx';
 import { ReadingPathsPage } from './pages/ReadingPathsPage.tsx';
@@ -44,7 +43,6 @@ function parseHashRoute(rawHash: string): RoutePath {
     };
   }
   if (pathname === '/shelf') return { page: 'shelf' };
-  if (pathname === '/translate') return { page: 'translate' };
   if (pathname === '/signin') return { page: 'signin' };
   if (pathname === '/signup') return { page: 'signup' };
   if (pathname === '/reset-password') return { page: 'reset' };
@@ -239,7 +237,6 @@ function AppShell() {
                 onNavigate={navigate}
               />
             )}
-            {route.page === 'translate' && <LiveTranslatePage />}
             {route.page === 'signin' && <AuthPage view="signin" onNavigate={navigate} />}
             {route.page === 'signup' && <AuthPage view="signup" onNavigate={navigate} />}
             {route.page === 'reset' && <AuthPage view="reset" onNavigate={navigate} />}

@@ -6,9 +6,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildLinksForBook, cleanIsbn, isSafeHttpUrl } from './src/lib/linkBuilder.ts';
 import {
-  attachLiveTranslateWebSocket,
-  isLiveTranslateConfigured,
-} from './server/liveTranslate.ts';
+  AccountDeleteError,
+  deleteVerifiedSupabaseAccount,
+} from './server/account.ts';
+import {
+  AiRateLimitError,
+  checkAiMinuteLimit,
+} from './server/aiRateLimit.ts';
+import {
+  PageTranslateError,
+  getPageTranslateStatus,
+  translatePageWithGemini,
+} from './server/pageTranslate.ts';
 import {
   getSmartSearchStatus,
   scheduleBookEmbeddingIndex,
@@ -58,6 +67,7 @@ const gutendexCache = new Map<string, CacheEntry<BookRecord[]>>();
 const gutendexInFlight = new Map<string, Promise<BookRecord[]>>();
 const bookCache = new Map<string, CacheEntry<BookRecord>>();
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+const accountDeleteBuckets = new Map<string, { count: number; resetAt: number }>();
 
 // Anonymous click counter (mirrors click_events table — zero personal data)
 const anonymousClickCounts = new Map<string, number>();
@@ -800,8 +810,8 @@ app.use('/api', (req, res, next) => {
     if (isAllowed) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     } else if (req.method === 'OPTIONS') {
       return res.status(403).end();
     }
@@ -863,8 +873,46 @@ app.get('/api/smart-search/status', (_req, res) => {
   res.json(getSmartSearchStatus());
 });
 
-app.get('/api/live-translate/status', (_req, res) => {
-  res.json({ configured: isLiveTranslateConfigured() });
+app.get('/api/translate-page/status', (_req, res) => {
+  res.json(getPageTranslateStatus());
+});
+
+app.post('/api/translate-page', async (req, res) => {
+  const clientIp = req.ip || 'anonymous';
+  const minCheck = checkAiMinuteLimit('translate', clientIp);
+  res.setHeader('X-RateLimit-Remaining-Today', String(minCheck.remainingToday));
+  if (!minCheck.allowed) {
+    res.setHeader('Retry-After', String(minCheck.retryAfterSeconds ?? 60));
+    return res.status(429).json({
+      error: minCheck.message,
+      retryAfterSeconds: minCheck.retryAfterSeconds,
+    });
+  }
+  try {
+    const result = await translatePageWithGemini({
+      text: req.body?.text,
+      targetLang: req.body?.targetLang,
+      bookTitle: req.body?.bookTitle,
+      clientKey: clientIp,
+    });
+    if (typeof result.remainingToday === 'number') {
+      res.setHeader('X-RateLimit-Remaining-Today', String(result.remainingToday));
+    }
+    return res.json(result);
+  } catch (err) {
+    if (err instanceof AiRateLimitError) {
+      res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      res.setHeader('X-RateLimit-Remaining-Today', '0');
+      return res.status(429).json({
+        error: err.message,
+        retryAfterSeconds: err.retryAfterSeconds,
+      });
+    }
+    if (err instanceof PageTranslateError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    return res.status(502).json({ error: 'Could not translate this page right now.' });
+  }
 });
 
 app.get('/api/define/status', (_req, res) => {
@@ -902,16 +950,70 @@ app.get('/api/auth/config', (_req, res) => {
   );
 });
 
+app.delete('/api/account', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const key = req.ip || 'anonymous';
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const bucket = accountDeleteBuckets.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    accountDeleteBuckets.set(key, { count: 1, resetAt: now + windowMs });
+  } else if (bucket.count >= 5) {
+    const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfter));
+    return res.status(429).json({
+      error: 'Too many account deletion attempts. Please wait a few minutes and try again.',
+    });
+  } else {
+    bucket.count += 1;
+  }
+
+  try {
+    const result = await deleteVerifiedSupabaseAccount({
+      authorizationHeader: req.headers.authorization,
+      confirm: req.body?.confirm,
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err instanceof AccountDeleteError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    return res.status(502).json({ error: 'Could not delete your account right now.' });
+  }
+});
+
 app.post('/api/define', async (req, res) => {
+  const clientIp = req.ip || 'anonymous';
+  const minCheck = checkAiMinuteLimit('define', clientIp);
+  res.setHeader('X-RateLimit-Remaining-Today', String(minCheck.remainingToday));
+  if (!minCheck.allowed) {
+    res.setHeader('Retry-After', String(minCheck.retryAfterSeconds ?? 60));
+    return res.status(429).json({
+      error: minCheck.message,
+      retryAfterSeconds: minCheck.retryAfterSeconds,
+    });
+  }
   try {
     const result = await defineWordWithGemini({
       word: req.body?.word,
       targetLang: req.body?.targetLang,
       context: req.body?.context,
       bookTitle: req.body?.bookTitle,
+      clientKey: clientIp,
     });
+    if (typeof result.remainingToday === 'number') {
+      res.setHeader('X-RateLimit-Remaining-Today', String(result.remainingToday));
+    }
     return res.json(result);
   } catch (err) {
+    if (err instanceof AiRateLimitError) {
+      res.setHeader('Retry-After', String(err.retryAfterSeconds));
+      res.setHeader('X-RateLimit-Remaining-Today', '0');
+      return res.status(429).json({
+        error: err.message,
+        retryAfterSeconds: err.retryAfterSeconds,
+      });
+    }
     if (err instanceof WordDefineError) {
       return res.status(err.status).json({ error: err.message });
     }
@@ -947,9 +1049,23 @@ app.get('/api/search', async (req, res) => {
   // so it never blocks Open Library or Google Books.
   const gutendexTask = startGutendexSearch(rawQuery);
 
-  const semanticPromise = smartRequested
-    ? semanticSearchSupabase(rawQuery)
-    : Promise.resolve<BookRecord[] | null>(null);
+  const clientIp = req.ip || 'anonymous';
+  let smartRateLimitMsg: string | undefined;
+  let allowSemanticCall = smartRequested;
+  if (smartRequested) {
+    const minCheck = checkAiMinuteLimit('smartSearch', clientIp);
+    res.setHeader('X-RateLimit-Remaining-Today', String(minCheck.remainingToday));
+    if (!minCheck.allowed) {
+      allowSemanticCall = false;
+      smartRateLimitMsg = minCheck.message || 'Smart search is temporarily limited. Showing regular book matches.';
+    }
+  }
+
+  const semanticPromise = allowSemanticCall
+    ? semanticSearchSupabase(rawQuery, 15, 0.35, clientIp)
+    : smartRequested
+      ? Promise.reject(new Error(smartRateLimitMsg || 'Smart search is temporarily limited. Showing regular book matches.'))
+      : Promise.resolve<BookRecord[] | null>(null);
 
   // Wait ONLY for the fast providers + optional semantic search
   const [olSettled, gbSettled, semanticSettled] = await Promise.allSettled([
@@ -1291,7 +1407,6 @@ async function startServer() {
   }
 
   const server = http.createServer(app);
-  attachLiveTranslateWebSocket(server);
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`GranthSetu server listening on http://localhost:${PORT}`);

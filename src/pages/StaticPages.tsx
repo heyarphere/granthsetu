@@ -73,12 +73,12 @@ export function PrivacyPage() {
     <article className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8 pt-12 pb-20">
       <p className="text-xs text-ink-muted">Privacy policy</p>
       <h1 className="mt-2 font-serif text-3xl sm:text-4xl font-semibold text-ink">
-        No accounts, no cookies, no personal data.
+        Private by default. Optional accounts, zero tracking.
       </h1>
 
       <div className="mt-8 space-y-6 text-base leading-relaxed text-ink-muted max-w-prose">
         <p>
-          GranthSetu is designed so you can search for books without being tracked. There are no sign-in forms, no advertising scripts, no analytics cookies, and no browser fingerprinting.
+          GranthSetu is designed so you can search and read books without being tracked. There are no advertising scripts, no analytics cookies, and no browser fingerprinting, and creating an account is completely optional.
         </p>
 
         <section className="border-t border-hairline pt-6">
@@ -100,7 +100,7 @@ export function PrivacyPage() {
         <section className="border-t border-hairline pt-6">
           <h2 className="font-serif text-xl font-semibold text-ink">Optional smart search by meaning</h2>
           <p className="mt-2 text-sm">
-            Smart search is <strong className="text-ink">off by default</strong>. Normal title, author, and ISBN search never sends your query to an AI service. Only when you turn the toggle on does the backend send your search text to Gemini (<code className="font-mono text-xs text-ink">gemini-embedding-2</code>) to create a 768-dimension vector and match public book records stored in Supabase (<code className="font-mono text-xs text-ink">pgvector</code>). API keys stay strictly on the server, and normal search acts as the automatic fallback if AI or Supabase is unavailable.
+            Smart search is <strong className="text-ink">off by default</strong>. Normal title, author, and ISBN search never sends your query to an AI service. Only when you turn the toggle on does the backend send your search text to Gemini (<code className="font-mono text-xs text-ink">gemini-embedding-2</code>) to create a 768-dimension vector and match public book records stored in Supabase (<code className="font-mono text-xs text-ink">pgvector</code>). API keys stay strictly on the server, and normal search acts as the automatic fallback if AI, Supabase, or daily usage limits are reached.
           </p>
         </section>
 
@@ -112,16 +112,19 @@ export function PrivacyPage() {
         </section>
 
         <section className="border-t border-hairline pt-6">
-          <h2 className="font-serif text-xl font-semibold text-ink">Optional word meanings &amp; live translation</h2>
+          <h2 className="font-serif text-xl font-semibold text-ink">Optional word meanings, page translation &amp; rate limits</h2>
           <p className="mt-2 text-sm">
-            When you tap or submit a word in the PDF reader&apos;s dictionary popup, only that word and a short surrounding snippet are sent to our server to fetch its meaning in your chosen language (70 languages supported), without storing lookups under an account. Live Translation only turns on your microphone when you press <strong className="text-ink">Start translating</strong>; audio streams through the server strictly while the session is active, and GranthSetu does not record or store your audio or transcripts.
+            When you tap or submit a word in the PDF reader&apos;s dictionary popup, only that word and a short surrounding snippet are sent to our server to fetch its meaning in your chosen language (70 languages supported), without storing lookups under an account. When you open <strong className="text-ink">Translate page</strong> inside the reader, only the text of the current page is sent to our server to translate it into English, Hindi, German, or Japanese; nothing is saved under an account, and no microphone is ever used. Short-lived in-memory rate limits and daily caps protect these optional AI features from abuse and are never saved to a database.
           </p>
         </section>
 
         <section className="border-t border-hairline pt-6">
-          <h2 className="font-serif text-xl font-semibold text-ink">Optional accounts (Supabase Auth)</h2>
+          <h2 className="font-serif text-xl font-semibold text-ink">Optional accounts &amp; account deletion (Supabase Auth)</h2>
           <p className="mt-2 text-sm">
-            Searching, reading free PDFs, saving offline books, My Shelf, private highlights, and Reading Paths all work without an account. If you choose to create an account or sign in (including email verification, password reset, or Google sign-in), credentials go directly to Supabase Auth — GranthSetu never stores or logs your password.
+            Searching, reading free PDFs, saving offline books, My Shelf, private highlights, and Reading Paths all work without an account. If you choose to create an account or sign in (email/password, email verification, password reset, or Google sign-in), your email, display name, and hashed password are managed strictly by Supabase Auth — GranthSetu never stores or logs your password.
+          </p>
+          <p className="mt-2 text-sm">
+            You can permanently delete your account at any time from the <strong className="text-ink">Account</strong> page (<code className="font-mono text-xs text-ink">#/account</code>) by typing <code className="font-mono text-xs text-ink">DELETE</code>. Our server verifies your active sign-in token directly with Supabase Auth before deleting your account via Supabase&apos;s Admin API. Local browser data (My Shelf, highlights, reading progress, and saved offline PDFs) is stored only on your device and is not tied to your account.
           </p>
         </section>
       </div>
